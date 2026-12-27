@@ -307,8 +307,12 @@ func (s *Store) CreateSyncRun(ctx context.Context, userID, linkID, status string
 	err = tx.QueryRow(ctx, `
 		INSERT INTO sync_runs (user_id, link_id, status, summary)
 		VALUES ($1, $2, $3, $4)
-		RETURNING id, user_id, link_id, status, created_at, applied_at
-	`, userID, linkID, status, summaryBytes).Scan(&run.ID, &run.UserID, &run.LinkID, &run.Status, &run.CreatedAt, &run.AppliedAt)
+		RETURNING id, user_id, link_id, status, progress_current, progress_total, progress_message, error_message, created_at, applied_at
+	`, userID, linkID, status, summaryBytes).Scan(
+		&run.ID, &run.UserID, &run.LinkID, &run.Status,
+		&run.ProgressCurrent, &run.ProgressTotal, &run.ProgressMessage, &run.ErrorMessage,
+		&run.CreatedAt, &run.AppliedAt,
+	)
 	if err != nil {
 		return models.SyncRun{}, err
 	}
@@ -355,10 +359,14 @@ func (s *Store) GetSyncRun(ctx context.Context, userID, runID string) (models.Sy
 	var run models.SyncRun
 	var summaryBytes []byte
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, user_id, link_id, status, summary, created_at, applied_at
+		SELECT id, user_id, link_id, status, progress_current, progress_total, progress_message, error_message, summary, created_at, applied_at
 		FROM sync_runs
 		WHERE user_id = $1 AND id = $2
-	`, userID, runID).Scan(&run.ID, &run.UserID, &run.LinkID, &run.Status, &summaryBytes, &run.CreatedAt, &run.AppliedAt)
+	`, userID, runID).Scan(
+		&run.ID, &run.UserID, &run.LinkID, &run.Status,
+		&run.ProgressCurrent, &run.ProgressTotal, &run.ProgressMessage, &run.ErrorMessage,
+		&summaryBytes, &run.CreatedAt, &run.AppliedAt,
+	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return run, ErrNotFound
 	}
@@ -412,7 +420,7 @@ func (s *Store) ListSyncRuns(ctx context.Context, userID, linkID string) ([]mode
 	var err error
 	if linkID != "" {
 		rows, err = s.pool.Query(ctx, `
-			SELECT id, user_id, link_id, status, summary, created_at, applied_at
+			SELECT id, user_id, link_id, status, progress_current, progress_total, progress_message, error_message, summary, created_at, applied_at
 			FROM sync_runs
 			WHERE user_id = $1 AND link_id = $2
 			ORDER BY created_at DESC
@@ -420,7 +428,7 @@ func (s *Store) ListSyncRuns(ctx context.Context, userID, linkID string) ([]mode
 		`, userID, linkID)
 	} else {
 		rows, err = s.pool.Query(ctx, `
-			SELECT id, user_id, link_id, status, summary, created_at, applied_at
+			SELECT id, user_id, link_id, status, progress_current, progress_total, progress_message, error_message, summary, created_at, applied_at
 			FROM sync_runs
 			WHERE user_id = $1
 			ORDER BY created_at DESC
@@ -436,7 +444,11 @@ func (s *Store) ListSyncRuns(ctx context.Context, userID, linkID string) ([]mode
 	for rows.Next() {
 		var r models.SyncRun
 		var summaryBytes []byte
-		if err := rows.Scan(&r.ID, &r.UserID, &r.LinkID, &r.Status, &summaryBytes, &r.CreatedAt, &r.AppliedAt); err != nil {
+		if err := rows.Scan(
+			&r.ID, &r.UserID, &r.LinkID, &r.Status,
+			&r.ProgressCurrent, &r.ProgressTotal, &r.ProgressMessage, &r.ErrorMessage,
+			&summaryBytes, &r.CreatedAt, &r.AppliedAt,
+		); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal(summaryBytes, &r.Summary)
@@ -476,5 +488,133 @@ func (s *Store) UpdateSyncRunResult(ctx context.Context, runID, status string, s
 		}
 	}
 
+	return tx.Commit(ctx)
+}
+
+func (s *Store) UpdateSyncRunProgress(ctx context.Context, runID, status string, current, total int, message string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE sync_runs
+		SET status = $2, progress_current = $3, progress_total = $4, progress_message = $5
+		WHERE id = $1
+	`, runID, status, current, total, message)
+	return err
+}
+
+func (s *Store) FailSyncRun(ctx context.Context, runID, errMsg string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE sync_runs
+		SET status = $2, error_message = $3, progress_message = 'Failed'
+		WHERE id = $1
+	`, runID, models.RunStatusFailed, errMsg)
+	return err
+}
+
+func (s *Store) FailStuckSyncRuns(ctx context.Context) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE sync_runs
+		SET status = $1, error_message = 'Interrupted by server restart', progress_message = 'Interrupted'
+		WHERE status IN ($2, $3, $4, $5)
+	`, models.RunStatusFailed, models.RunStatusPreviewQueued, models.RunStatusPreviewRunning, models.RunStatusApplyQueued, models.RunStatusApplying)
+	return err
+}
+
+func (s *Store) CompletePreviewRun(ctx context.Context, runID string, summary models.SyncRunSummary, items []models.SyncRunItem) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	summaryBytes, err := json.Marshal(summary)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM sync_run_items WHERE run_id = $1`, runID); err != nil {
+		return err
+	}
+	for idx, item := range items {
+		srcJSON, _ := json.Marshal(item.SourceTrack)
+		var matchedJSON []byte
+		if item.MatchedTrack != nil {
+			matchedJSON, _ = json.Marshal(item.MatchedTrack)
+		}
+		if item.Candidates == nil {
+			item.Candidates = []models.Track{}
+		}
+		candJSON, _ := json.Marshal(item.Candidates)
+
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO sync_run_items (
+				run_id, action, source_platform, target_platform,
+				source_track, matched_track, candidates, confidence,
+				resolution, selected_target_id, error_message, position
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+		`,
+			runID, item.Action, item.SourcePlatform, item.TargetPlatform,
+			srcJSON, matchedJSON, candJSON, item.Confidence,
+			item.Resolution, item.SelectedTargetID, item.ErrorMessage, idx,
+		); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE sync_runs
+		SET status = $2, summary = $3, progress_current = $4, progress_total = $4, progress_message = 'Preview ready', error_message = ''
+		WHERE id = $1
+	`, runID, models.RunStatusPreview, summaryBytes, len(items)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *Store) SaveRunResolutions(ctx context.Context, items []models.SyncRunItem) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	for _, item := range items {
+		if _, err := tx.Exec(ctx, `
+			UPDATE sync_run_items
+			SET resolution = $2, selected_target_id = $3
+			WHERE id = $1
+		`, item.ID, item.Resolution, item.SelectedTargetID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *Store) UpdateSyncRunResultWithError(ctx context.Context, runID, status string, summary models.SyncRunSummary, items []models.SyncRunItem, errMsg string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	summaryBytes, err := json.Marshal(summary)
+	if err != nil {
+		return err
+	}
+	msg := "Sync complete"
+	if status == models.RunStatusFailed {
+		msg = "Failed"
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE sync_runs
+		SET status = $2, summary = $3, error_message = $4, progress_message = $5, applied_at = NOW()
+		WHERE id = $1
+	`, runID, status, summaryBytes, errMsg, msg); err != nil {
+		return err
+	}
+	for _, item := range items {
+		if _, err := tx.Exec(ctx, `
+			UPDATE sync_run_items
+			SET resolution = $2, selected_target_id = $3, error_message = $4
+			WHERE id = $1
+		`, item.ID, item.Resolution, item.SelectedTargetID, item.ErrorMessage); err != nil {
+			return err
+		}
+	}
 	return tx.Commit(ctx)
 }

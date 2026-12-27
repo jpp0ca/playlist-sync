@@ -140,15 +140,29 @@ type SyncRunSummary struct {
 	Failed              int `json:"failed"`
 }
 
+const (
+	RunStatusPreviewQueued  = "preview_queued"
+	RunStatusPreviewRunning = "preview_running"
+	RunStatusPreview        = "preview"
+	RunStatusApplyQueued    = "apply_queued"
+	RunStatusApplying       = "applying"
+	RunStatusApplied        = "applied"
+	RunStatusFailed         = "failed"
+)
+
 type SyncRun struct {
-	ID        string         `json:"id"`
-	UserID    string         `json:"user_id"`
-	LinkID    string         `json:"link_id"`
-	Status    string         `json:"status"`
-	Summary   SyncRunSummary `json:"summary"`
-	CreatedAt time.Time      `json:"created_at"`
-	AppliedAt *time.Time     `json:"applied_at,omitempty"`
-	Items     []SyncRunItem  `json:"items,omitempty"`
+	ID              string         `json:"id"`
+	UserID          string         `json:"user_id"`
+	LinkID          string         `json:"link_id"`
+	Status          string         `json:"status"`
+	ProgressCurrent int            `json:"progress_current"`
+	ProgressTotal   int            `json:"progress_total"`
+	ProgressMessage string         `json:"progress_message,omitempty"`
+	ErrorMessage    string         `json:"error_message,omitempty"`
+	Summary         SyncRunSummary `json:"summary"`
+	CreatedAt       time.Time      `json:"created_at"`
+	AppliedAt       *time.Time     `json:"applied_at,omitempty"`
+	Items           []SyncRunItem  `json:"items,omitempty"`
 }
 
 type SyncRunItem struct {

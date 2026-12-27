@@ -3,22 +3,44 @@ import { Link } from 'react-router-dom';
 import { api } from '../api/client';
 import type { SyncRun } from '../api/types';
 
+const ACTIVE = new Set(['preview_queued', 'preview_running', 'apply_queued', 'applying']);
+
+function statusBadge(status: string) {
+  if (ACTIVE.has(status)) return 'bg-sky-500/15 text-sky-300 border border-sky-500/30';
+  if (status === 'applied') return 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
+  if (status === 'failed') return 'bg-red-500/15 text-red-300 border border-red-500/30';
+  return 'bg-slate-800 text-slate-200 border border-slate-700';
+}
+
 export default function HistoryPage() {
   const [runs, setRuns] = useState<SyncRun[]>([]);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    api
-      .listSyncRuns()
-      .then(setRuns)
-      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load history'));
+    let active = true;
+    const load = async () => {
+      try {
+        const list = await api.listSyncRuns();
+        if (active) setRuns(list);
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : 'Failed to load history');
+      }
+    };
+    void load();
+    const id = window.setInterval(() => void load(), 3000);
+    return () => {
+      active = false;
+      window.clearInterval(id);
+    };
   }, []);
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold text-white">Sync History</h1>
-        <p className="text-sm text-slate-400 mt-1">Recent preview, applied, and failed sync runs.</p>
+        <p className="text-sm text-slate-400 mt-1">
+          Live background jobs and recent preview, applied, and failed sync runs.
+        </p>
       </div>
 
       {error && (
@@ -38,9 +60,9 @@ export default function HistoryPage() {
               <tr>
                 <th className="px-4 py-3">Date</th>
                 <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">Progress</th>
                 <th className="px-4 py-3">+Spotify / -Spotify</th>
                 <th className="px-4 py-3">+YT / -YT</th>
-                <th className="px-4 py-3">Conflicts / Skipped</th>
                 <th className="px-4 py-3"></th>
               </tr>
             </thead>
@@ -51,9 +73,14 @@ export default function HistoryPage() {
                     {new Date(run.created_at).toLocaleString()}
                   </td>
                   <td className="px-4 py-3">
-                    <span className="px-2 py-0.5 rounded text-xs uppercase bg-slate-800 text-slate-200">
-                      {run.status}
+                    <span className={`px-2 py-0.5 rounded text-xs uppercase ${statusBadge(run.status)}`}>
+                      {run.status.replace(/_/g, ' ')}
                     </span>
+                  </td>
+                  <td className="px-4 py-3 text-xs text-slate-400">
+                    {ACTIVE.has(run.status) && run.progress_total > 0
+                      ? `${run.progress_current}/${run.progress_total}`
+                      : run.progress_message || '-'}
                   </td>
                   <td className="px-4 py-3 text-slate-300">
                     +{run.summary.added_to_spotify} / -{run.summary.removed_from_spotify}
@@ -61,12 +88,9 @@ export default function HistoryPage() {
                   <td className="px-4 py-3 text-slate-300">
                     +{run.summary.added_to_ytmusic} / -{run.summary.removed_from_ytmusic}
                   </td>
-                  <td className="px-4 py-3 text-slate-300">
-                    {run.summary.conflicts} / {run.summary.skipped}
-                  </td>
                   <td className="px-4 py-3 text-right">
                     <Link to={`/sync-runs/${run.id}`} className="text-xs text-emerald-400 hover:underline">
-                      View
+                      {ACTIVE.has(run.status) ? 'Watch' : 'View'}
                     </Link>
                   </td>
                 </tr>

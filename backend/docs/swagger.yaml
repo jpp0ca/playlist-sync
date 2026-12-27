@@ -145,6 +145,8 @@ definitions:
         type: string
       created_at:
         type: string
+      error_message:
+        type: string
       id:
         type: string
       items:
@@ -153,6 +155,12 @@ definitions:
         type: array
       link_id:
         type: string
+      progress_current:
+        type: integer
+      progress_message:
+        type: string
+      progress_total:
+        type: integer
       status:
         type: string
       summary:
@@ -556,8 +564,8 @@ paths:
       - links
   /api/links/{id}/sync/preview:
     post:
-      description: Computes snapshot diff, auto-matches high-confidence tracks, flags
-        conflicts and unmatched tracks, and persists a preview run
+      description: Enqueues a background job that computes snapshot diff and matches
+        tracks; poll GET /api/sync-runs/{runId} for progress and results
       parameters:
       - description: Link ID
         in: path
@@ -567,8 +575,8 @@ paths:
       produces:
       - application/json
       responses:
-        "200":
-          description: OK
+        "202":
+          description: Accepted
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.SyncRun'
         "401":
@@ -583,7 +591,7 @@ paths:
           description: Bad Gateway
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
-      summary: Generate a sync diff preview
+      summary: Queue an async sync diff preview
       tags:
       - sync
   /api/links/mirror:
@@ -693,7 +701,8 @@ paths:
       - playlists
   /api/sync-runs:
     get:
-      description: Lists recent sync runs, optionally filtered by link_id
+      description: Lists recent sync runs (including queued and running background
+        jobs), optionally filtered by link_id
       parameters:
       - description: Filter by link ID
         in: query
@@ -717,7 +726,8 @@ paths:
       - sync
   /api/sync-runs/{runId}:
     get:
-      description: Returns a sync run and all planned or applied track items
+      description: Returns a sync run, live progress fields, and all planned or applied
+        track items in original playlist order
       parameters:
       - description: Sync Run ID
         in: path
@@ -735,15 +745,15 @@ paths:
           description: Not Found
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
-      summary: Get a sync run with items
+      summary: Get a sync run with progress and items
       tags:
       - sync
   /api/sync-runs/{runId}/apply:
     post:
       consumes:
       - application/json
-      description: Applies approved operations and user resolutions from a preview
-        sync run and updates the link snapshot
+      description: Saves manual resolutions and enqueues a background job to apply
+        approved changes; poll GET /api/sync-runs/{runId} for progress
       parameters:
       - description: Sync Run ID
         in: path
@@ -759,8 +769,8 @@ paths:
       produces:
       - application/json
       responses:
-        "200":
-          description: OK
+        "202":
+          description: Accepted
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.SyncRun'
         "400":
@@ -779,7 +789,7 @@ paths:
           description: Bad Gateway
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
-      summary: Apply a previewed sync run
+      summary: Queue an async sync apply job
       tags:
       - sync
   /health:

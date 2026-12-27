@@ -377,9 +377,14 @@ func (p *HybridYTMusicProvider) CreatePlaylist(ctx context.Context, name, descri
 }
 
 func (p *HybridYTMusicProvider) AddTracks(ctx context.Context, playlistID string, tracks []models.Track) error {
+	return p.AddTracksWithProgress(ctx, playlistID, tracks, nil)
+}
+
+func (p *HybridYTMusicProvider) AddTracksWithProgress(ctx context.Context, playlistID string, tracks []models.Track, onProgress func(done, total int, track models.Track)) error {
 	if p.ytHTTPClient == nil {
 		return fmt.Errorf("youtube oauth client is required to add tracks")
 	}
+	total := len(tracks)
 	for i, t := range tracks {
 		if t.ID == "" {
 			continue
@@ -402,6 +407,9 @@ func (p *HybridYTMusicProvider) AddTracks(ctx context.Context, playlistID string
 		}
 		if err := p.doYTJSONWithRetry(ctx, http.MethodPost, "/playlistItems?part=snippet", body, nil); err != nil {
 			return fmt.Errorf("add track %s to youtube playlist: %w", t.ID, err)
+		}
+		if onProgress != nil {
+			onProgress(i+1, total, t)
 		}
 	}
 	return nil

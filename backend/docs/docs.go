@@ -521,14 +521,14 @@ const docTemplate = `{
         },
         "/api/links/{id}/sync/preview": {
             "post": {
-                "description": "Computes snapshot diff, auto-matches high-confidence tracks, flags conflicts and unmatched tracks, and persists a preview run",
+                "description": "Enqueues a background job that computes snapshot diff and matches tracks; poll GET /api/sync-runs/{runId} for progress and results",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "sync"
                 ],
-                "summary": "Generate a sync diff preview",
+                "summary": "Queue an async sync diff preview",
                 "parameters": [
                     {
                         "type": "string",
@@ -539,8 +539,8 @@ const docTemplate = `{
                     }
                 ],
                 "responses": {
-                    "200": {
-                        "description": "OK",
+                    "202": {
+                        "description": "Accepted",
                         "schema": {
                             "$ref": "#/definitions/playlist-sync_internal_models.SyncRun"
                         }
@@ -672,7 +672,7 @@ const docTemplate = `{
         },
         "/api/sync-runs": {
             "get": {
-                "description": "Lists recent sync runs, optionally filtered by link_id",
+                "description": "Lists recent sync runs (including queued and running background jobs), optionally filtered by link_id",
                 "produces": [
                     "application/json"
                 ],
@@ -709,14 +709,14 @@ const docTemplate = `{
         },
         "/api/sync-runs/{runId}": {
             "get": {
-                "description": "Returns a sync run and all planned or applied track items",
+                "description": "Returns a sync run, live progress fields, and all planned or applied track items in original playlist order",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "sync"
                 ],
-                "summary": "Get a sync run with items",
+                "summary": "Get a sync run with progress and items",
                 "parameters": [
                     {
                         "type": "string",
@@ -744,7 +744,7 @@ const docTemplate = `{
         },
         "/api/sync-runs/{runId}/apply": {
             "post": {
-                "description": "Applies approved operations and user resolutions from a preview sync run and updates the link snapshot",
+                "description": "Saves manual resolutions and enqueues a background job to apply approved changes; poll GET /api/sync-runs/{runId} for progress",
                 "consumes": [
                     "application/json"
                 ],
@@ -754,7 +754,7 @@ const docTemplate = `{
                 "tags": [
                     "sync"
                 ],
-                "summary": "Apply a previewed sync run",
+                "summary": "Queue an async sync apply job",
                 "parameters": [
                     {
                         "type": "string",
@@ -774,8 +774,8 @@ const docTemplate = `{
                     }
                 ],
                 "responses": {
-                    "200": {
-                        "description": "OK",
+                    "202": {
+                        "description": "Accepted",
                         "schema": {
                             "$ref": "#/definitions/playlist-sync_internal_models.SyncRun"
                         }
@@ -1053,6 +1053,9 @@ const docTemplate = `{
                 "created_at": {
                     "type": "string"
                 },
+                "error_message": {
+                    "type": "string"
+                },
                 "id": {
                     "type": "string"
                 },
@@ -1064,6 +1067,15 @@ const docTemplate = `{
                 },
                 "link_id": {
                     "type": "string"
+                },
+                "progress_current": {
+                    "type": "integer"
+                },
+                "progress_message": {
+                    "type": "string"
+                },
+                "progress_total": {
+                    "type": "integer"
                 },
                 "status": {
                     "type": "string"
