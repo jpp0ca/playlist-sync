@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api/client';
 import type { ItemResolutionInput, PlaylistLink, SyncRun, SyncRunItem } from '../api/types';
@@ -21,6 +21,7 @@ export default function SyncPreviewPage() {
   const [elapsedSec, setElapsedSec] = useState(0);
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState('');
+  const startedKeyRef = useRef('');
 
   useEffect(() => {
     if (!loading) return;
@@ -30,6 +31,10 @@ export default function SyncPreviewPage() {
   }, [loading]);
 
   useEffect(() => {
+    const key = runId ? `run:${runId}` : `link:${linkId ?? ''}`;
+    if (startedKeyRef.current === key) return;
+    startedKeyRef.current = key;
+
     const load = async () => {
       setLoading(true);
       setLoadingStage('fetch');

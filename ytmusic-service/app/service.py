@@ -1,4 +1,5 @@
 import os
+from functools import lru_cache
 from typing import Any, Callable, Dict, List, Optional
 
 from ytmusicapi import YTMusic
@@ -8,9 +9,13 @@ from app.models import PlaylistDetail, TrackModel
 ClientFactory = Callable[[], Any]
 
 
-def default_client_factory() -> YTMusic:
-    location = os.getenv("YTMUSIC_LOCATION", "US")
+@lru_cache(maxsize=1)
+def _cached_client(location: str) -> YTMusic:
     return YTMusic(location=location) if location else YTMusic()
+
+
+def default_client_factory() -> YTMusic:
+    return _cached_client(os.getenv("YTMUSIC_LOCATION", "US"))
 
 
 def parse_duration_ms(item: Dict[str, Any]) -> int:
