@@ -125,6 +125,11 @@ func computeOneWay(
 	}
 
 	matchedDst := make(map[string]bool)
+	unmatchedSrc := make([]models.Track, 0)
+	dstTracks := ytTracks
+	if source == models.PlatformYTMusic {
+		dstTracks = spTracks
+	}
 	for _, st := range srcTracks {
 		if dstID, ok := srcToDst[st.ID]; ok {
 			if dt, exists := dstByID[dstID]; exists {
@@ -140,13 +145,21 @@ func computeOneWay(
 			res.KeptSnapshot = append(res.KeptSnapshot, buildSnapshotEntry(source, st, dt))
 			continue
 		}
-		var knownMatch *models.Track
+		unmatchedSrc = append(unmatchedSrc, st)
+	}
+
+	// Fuzzy pairing pass against still-unmatched target tracks already in the playlist.
+	for _, st := range unmatchedSrc {
+		if dt, ok := bestUnmatchedPair(st, dstTracks, matchedDst); ok {
+			matchedDst[dt.ID] = true
+			res.KeptSnapshot = append(res.KeptSnapshot, buildSnapshotEntry(source, st, dt))
+			continue
+		}
 		res.Ops = append(res.Ops, PlannedOp{
 			Action:         addAction,
 			SourcePlatform: source,
 			TargetPlatform: dstPlatform,
 			SourceTrack:    st,
-			MatchedTrack:   knownMatch,
 		})
 	}
 
@@ -303,6 +316,18 @@ func computeTwoWay(
 		}
 	}
 
+	// Fuzzy pairing pass for tracks already present on both sides with minor title/artist differences.
+	for _, spT := range spTracks {
+		if handledSP[spT.ID] {
+			continue
+		}
+		if ytT, ok := bestUnmatchedPair(spT, ytTracks, handledYT); ok {
+			handledSP[spT.ID] = true
+			handledYT[ytT.ID] = true
+			res.KeptSnapshot = append(res.KeptSnapshot, buildSnapshotEntry(models.PlatformSpotify, spT, ytT))
+		}
+	}
+
 	// New additions on Spotify -> YT Music.
 	for _, spT := range spTracks {
 		if handledSP[spT.ID] {
@@ -336,6 +361,22 @@ func computeTwoWay(
 	}
 
 	return res
+}
+
+func bestUnmatchedPair(src models.Track, targets []models.Track, handled map[string]bool) (models.Track, bool) {
+	var best models.Track
+	bestScore := 0.0
+	for _, cand := range targets {
+		if handled[cand.ID] {
+			continue
+		}
+		score := ExistingPairScore(src, cand)
+		if score > bestScore {
+			bestScore = score
+			best = cand
+		}
+	}
+	return best, bestScore > 0
 }
 
 func findUnmappedReplacement(candidates []models.Track, handled map[string]bool) *models.Track {

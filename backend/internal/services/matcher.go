@@ -11,12 +11,15 @@ import (
 	"playlist-sync/internal/models"
 )
 
-const AutoMatchThreshold = 0.85
+const (
+	AutoMatchThreshold = 0.85
+	PairMatchThreshold = 0.72
+)
 
 var (
-	noiseTagRe      = regexp.MustCompile(`(?i)[\(\[](feat\.?|ft\.?|official\s*(music\s*)?(video|audio)|lyric(s)?\s*video|audio|hd|4k|remaster(ed)?(\s*\d{4})?|\d{4}\s*remaster(ed)?|explicit|clean)[^\)\]]*[\)\]]`)
-	dashSuffixRe    = regexp.MustCompile(`(?i)\s+-\s+((\d{4}\s+)?remaster(ed)?(\s*\d{4})?|single\s+version|radio\s+edit|album\s+version|mono|stereo|explicit|clean)\b.*$`)
-	versionNoiseRe  = regexp.MustCompile(`(?i)\b(live|karaoke|tribute|cover|remix|slowed|reverb|instrumental|acoustic)\b`)
+	noiseTagRe     = regexp.MustCompile(`(?i)[\(\[](feat\.?|ft\.?|official\s*(music\s*)?(video|audio)|lyric(s)?\s*video|audio|hd|4k|remaster(ed)?(\s*\d{4})?|\d{4}\s*remaster(ed)?|radio\s*edit|album\s*version|single(\s*version)?|from\s+[^)\]]+|interlude|explicit|clean)[^\)\]]*[\)\]]`)
+	dashSuffixRe   = regexp.MustCompile(`(?i)\s+-\s+((\d{4}\s+)?remaster(ed)?(\s*\d{4})?|single(\s+version)?|radio\s+edit|album\s+version|mono|stereo|explicit|clean|feat\.?\s+.*|ft\.?\s+.*|from\s+.*)$`)
+	versionNoiseRe = regexp.MustCompile(`(?i)\b(live|karaoke|tribute|cover|remix|slowed|reverb|instrumental|acoustic)\b`)
 )
 
 func CleanTitleForSearch(title string) string {
@@ -44,6 +47,19 @@ func NormalizeText(s string) string {
 	return strings.TrimSpace(b.String())
 }
 
+func NormalizeArtist(s string) string {
+	n := NormalizeText(s)
+	return strings.TrimPrefix(n, "the ")
+}
+
+func IsPlaceholderArtist(artists []string) bool {
+	if len(artists) == 0 {
+		return true
+	}
+	first := strings.TrimSpace(strings.ToLower(artists[0]))
+	return first == "" || first == "release" || first == "various artists"
+}
+
 func PrimaryArtist(t models.Track) string {
 	if len(t.Artists) == 0 {
 		return ""
@@ -52,7 +68,7 @@ func PrimaryArtist(t models.Track) string {
 }
 
 func CanonicalKey(t models.Track) string {
-	return NormalizeText(t.Title) + "::" + NormalizeText(PrimaryArtist(t))
+	return NormalizeText(t.Title) + "::" + NormalizeArtist(PrimaryArtist(t))
 }
 
 func BuildSearchQuery(t models.Track) string {
@@ -93,6 +109,20 @@ func MatchConfidence(source, candidate models.Track) float64 {
 		score = 0
 	}
 	return math.Round(score*1000) / 1000
+}
+
+// ExistingPairScore scores two tracks already present inside linked playlists to avoid false re-adds.
+func ExistingPairScore(a, b models.Track) float64 {
+	score := MatchConfidence(a, b)
+	if score >= PairMatchThreshold {
+		return score
+	}
+	// Handle YT Music auto-generated placeholder artists like "Release" when title matches identically.
+	ntA, ntB := NormalizeText(a.Title), NormalizeText(b.Title)
+	if ntA != "" && ntA == ntB && (IsPlaceholderArtist(a.Artists) || IsPlaceholderArtist(b.Artists)) {
+		return 0.80
+	}
+	return 0
 }
 
 func RankCandidates(source models.Track, candidates []models.Track) (*models.Track, float64, []models.Track) {
@@ -161,9 +191,14 @@ func artistSimilarity(a, b []string) float64 {
 	}
 	best := 0.0
 	for _, x := range a {
-		nx := NormalizeText(x)
+		nx := NormalizeArtist(x)
+		compactX := strings.ReplaceAll(nx, " ", "")
 		for _, y := range b {
-			score := tokenSimilarity(nx, NormalizeText(y))
+			ny := NormalizeArtist(y)
+			if compactX != "" && compactX == strings.ReplaceAll(ny, " ", "") {
+				return 1.0
+			}
+			score := tokenSimilarity(nx, ny)
 			if score > best {
 				best = score
 			}
