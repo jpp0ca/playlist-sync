@@ -651,9 +651,9 @@ func downloadCoverImage(ctx context.Context, imageURL string) ([]byte, string, e
 	if err != nil {
 		return nil, "", err
 	}
-	ct := resp.Header.Get("Content-Type")
-	if ct == "" {
-		ct = http.DetectContentType(data)
+	jpg, err := toCoverJPEG(data)
+	if err != nil {
+		return nil, "", err
 	}
-	return data, ct, nil
+	return jpg, "image/jpeg", nil
 }
