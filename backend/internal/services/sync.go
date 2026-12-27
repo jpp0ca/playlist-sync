@@ -43,7 +43,7 @@ func (s *SyncService) GetSpotifyProvider(ctx context.Context, userID string) (*p
 	if err != nil {
 		return nil, err
 	}
-	client, err := s.spotifyOAuth.Client(ctx, &token, func(refreshed *oauth2.Token) {
+	client, httpClient, err := s.spotifyOAuth.Client(ctx, &token, func(refreshed *oauth2.Token) {
 		var exp *time.Time
 		if !refreshed.Expiry.IsZero() {
 			t := refreshed.Expiry
@@ -54,7 +54,7 @@ func (s *SyncService) GetSpotifyProvider(ctx context.Context, userID string) (*p
 	if err != nil {
 		return nil, err
 	}
-	return providers.NewSpotifyProvider(client, cred.AccountID), nil
+	return providers.NewSpotifyProvider(client, httpClient, cred.AccountID), nil
 }
 
 func (s *SyncService) GetYTMusicProvider(ctx context.Context, userID string, required bool) (*providers.HybridYTMusicProvider, error) {

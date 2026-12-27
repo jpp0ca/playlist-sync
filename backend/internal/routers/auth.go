@@ -85,12 +85,12 @@ func (s *Server) SpotifyCallback(c *gin.Context) {
 		return
 	}
 
-	client, err := s.spotifyOAuth.Client(c.Request.Context(), token, nil)
+	client, httpClient, err := s.spotifyOAuth.Client(c.Request.Context(), token, nil)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{Error: "failed to build spotify client"})
 		return
 	}
-	sp := providers.NewSpotifyProvider(client, "")
+	sp := providers.NewSpotifyProvider(client, httpClient, "")
 	me, err := sp.CurrentUser(c.Request.Context())
 	if err != nil {
 		c.JSON(http.StatusBadGateway, models.ErrorResponse{Error: "failed to read spotify profile"})
