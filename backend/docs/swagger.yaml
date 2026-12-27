@@ -1,0 +1,798 @@
+basePath: /
+definitions:
+  playlist-sync_internal_models.ApplySyncRequest:
+    properties:
+      resolutions:
+        items:
+          $ref: '#/definitions/playlist-sync_internal_models.ItemResolutionInput'
+        type: array
+    type: object
+  playlist-sync_internal_models.CreateLinkRequest:
+    properties:
+      create_on_platform:
+        type: string
+      deletion_mode:
+        type: string
+      direction:
+        type: string
+      name:
+        type: string
+      spotify_playlist_id:
+        type: string
+      ytmusic_playlist_id:
+        type: string
+    required:
+    - direction
+    type: object
+  playlist-sync_internal_models.CredentialStatus:
+    properties:
+      account_id:
+        type: string
+      connected:
+        type: boolean
+      display_name:
+        type: string
+      expires_at:
+        type: string
+      platform:
+        type: string
+      updated_at:
+        type: string
+    type: object
+  playlist-sync_internal_models.ErrorResponse:
+    properties:
+      error:
+        type: string
+    type: object
+  playlist-sync_internal_models.ItemResolutionInput:
+    properties:
+      item_id:
+        type: string
+      resolution:
+        type: string
+      selected_target_id:
+        type: string
+    required:
+    - item_id
+    - resolution
+    type: object
+  playlist-sync_internal_models.MirrorPublicPlaylistRequest:
+    properties:
+      source_platform:
+        type: string
+      source_playlist:
+        type: string
+      target_name:
+        type: string
+    required:
+    - source_platform
+    - source_playlist
+    type: object
+  playlist-sync_internal_models.Playlist:
+    properties:
+      description:
+        type: string
+      id:
+        type: string
+      is_owned:
+        type: boolean
+      is_public:
+        type: boolean
+      name:
+        type: string
+      platform:
+        type: string
+      track_count:
+        type: integer
+      url:
+        type: string
+    type: object
+  playlist-sync_internal_models.PlaylistDetail:
+    properties:
+      description:
+        type: string
+      id:
+        type: string
+      is_owned:
+        type: boolean
+      is_public:
+        type: boolean
+      name:
+        type: string
+      platform:
+        type: string
+      tracks:
+        items:
+          $ref: '#/definitions/playlist-sync_internal_models.Track'
+        type: array
+      url:
+        type: string
+    type: object
+  playlist-sync_internal_models.PlaylistLink:
+    properties:
+      created_at:
+        type: string
+      deletion_mode:
+        type: string
+      direction:
+        type: string
+      id:
+        type: string
+      is_public_mirror:
+        type: boolean
+      keep_updating:
+        type: boolean
+      last_synced_at:
+        type: string
+      name:
+        type: string
+      source_platform:
+        type: string
+      spotify_playlist_id:
+        type: string
+      updated_at:
+        type: string
+      user_id:
+        type: string
+      ytmusic_playlist_id:
+        type: string
+    type: object
+  playlist-sync_internal_models.SyncRun:
+    properties:
+      applied_at:
+        type: string
+      created_at:
+        type: string
+      id:
+        type: string
+      items:
+        items:
+          $ref: '#/definitions/playlist-sync_internal_models.SyncRunItem'
+        type: array
+      link_id:
+        type: string
+      status:
+        type: string
+      summary:
+        $ref: '#/definitions/playlist-sync_internal_models.SyncRunSummary'
+      user_id:
+        type: string
+    type: object
+  playlist-sync_internal_models.SyncRunItem:
+    properties:
+      action:
+        type: string
+      candidates:
+        items:
+          $ref: '#/definitions/playlist-sync_internal_models.Track'
+        type: array
+      confidence:
+        type: number
+      error_message:
+        type: string
+      id:
+        type: string
+      matched_track:
+        $ref: '#/definitions/playlist-sync_internal_models.Track'
+      resolution:
+        type: string
+      run_id:
+        type: string
+      selected_target_id:
+        type: string
+      source_platform:
+        type: string
+      source_track:
+        $ref: '#/definitions/playlist-sync_internal_models.Track'
+      target_platform:
+        type: string
+    type: object
+  playlist-sync_internal_models.SyncRunSummary:
+    properties:
+      added_to_spotify:
+        type: integer
+      added_to_ytmusic:
+        type: integer
+      conflicts:
+        type: integer
+      failed:
+        type: integer
+      removed_from_spotify:
+        type: integer
+      removed_from_ytmusic:
+        type: integer
+      skipped:
+        type: integer
+      unmatched:
+        type: integer
+    type: object
+  playlist-sync_internal_models.Track:
+    properties:
+      album:
+        type: string
+      artists:
+        items:
+          type: string
+        type: array
+      duration_ms:
+        type: integer
+      id:
+        type: string
+      isrc:
+        type: string
+      set_video_id:
+        type: string
+      title:
+        type: string
+      url:
+        type: string
+    type: object
+  playlist-sync_internal_models.UpdateLinkRequest:
+    properties:
+      deletion_mode:
+        type: string
+      direction:
+        type: string
+      keep_updating:
+        type: boolean
+      name:
+        type: string
+    type: object
+info:
+  contact: {}
+  description: REST API for synchronizing playlists between Spotify and YouTube Music
+    (Google OAuth2 + YouTube Data API v3 + unauthenticated ytmusicapi song search).
+  title: Playlist Sync API
+  version: "1.0"
+paths:
+  /api/auth/spotify:
+    delete:
+      description: Removes stored Spotify credentials for the current user
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      summary: Disconnect Spotify account
+      tags:
+      - auth
+  /api/auth/spotify/callback:
+    get:
+      description: Exchanges the authorization code for tokens, encrypts them in PostgreSQL,
+        and redirects back to the frontend
+      parameters:
+      - description: Authorization code from Spotify
+        in: query
+        name: code
+        required: true
+        type: string
+      - description: CSRF state token
+        in: query
+        name: state
+        required: true
+        type: string
+      responses:
+        "302":
+          description: Redirects to frontend settings page
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      summary: Spotify OAuth2 callback
+      tags:
+      - auth
+  /api/auth/spotify/login:
+    get:
+      description: Redirects the browser to Spotify authorization screen or returns
+        auth_url when format=json
+      parameters:
+      - description: Set to json to return the auth URL instead of redirecting
+        in: query
+        name: format
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      summary: Start Spotify OAuth2 Authorization Code login
+      tags:
+      - auth
+  /api/auth/status:
+    get:
+      description: Returns connection metadata for Spotify and YouTube Music without
+        exposing credentials
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/playlist-sync_internal_models.CredentialStatus'
+            type: array
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      summary: Get platform connection statuses
+      tags:
+      - auth
+  /api/auth/youtube/callback:
+    get:
+      description: Exchanges the authorization code for Google tokens, encrypts them
+        in PostgreSQL, and redirects back to the frontend
+      parameters:
+      - description: Authorization code from Google
+        in: query
+        name: code
+        required: true
+        type: string
+      - description: CSRF state token
+        in: query
+        name: state
+        required: true
+        type: string
+      responses:
+        "302":
+          description: Redirects to frontend settings page
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      summary: Google / YouTube Music OAuth2 callback
+      tags:
+      - auth
+  /api/auth/youtube/login:
+    get:
+      description: Redirects the browser to Google consent screen or returns auth_url
+        when format=json
+      parameters:
+      - description: Set to json to return the auth URL instead of redirecting
+        in: query
+        name: format
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      summary: Start Google / YouTube Music OAuth2 login
+      tags:
+      - auth
+  /api/auth/ytmusic:
+    delete:
+      description: Removes stored Google / YouTube Music credentials for the current
+        user
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      summary: Disconnect YouTube Music account
+      tags:
+      - auth
+  /api/links:
+    get:
+      description: Returns all linked playlist pairs and public mirrors
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/playlist-sync_internal_models.PlaylistLink'
+            type: array
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      summary: List playlist links
+      tags:
+      - links
+    post:
+      consumes:
+      - application/json
+      description: Links an existing Spotify and YouTube Music playlist, optionally
+        creating the counterpart playlist
+      parameters:
+      - description: Playlist link configuration
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/playlist-sync_internal_models.CreateLinkRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.PlaylistLink'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      summary: Link an owned playlist pair
+      tags:
+      - links
+  /api/links/{id}:
+    delete:
+      description: Removes a playlist link and its sync history without deleting the
+        underlying playlists
+      parameters:
+      - description: Link ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      summary: Delete a playlist link
+      tags:
+      - links
+    get:
+      description: Returns a single playlist link by ID
+      parameters:
+      - description: Link ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.PlaylistLink'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      summary: Get a playlist link
+      tags:
+      - links
+    patch:
+      consumes:
+      - application/json
+      description: Updates name, direction, deletion_mode, or keep_updating (for public
+        mirrors)
+      parameters:
+      - description: Link ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Fields to update
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/playlist-sync_internal_models.UpdateLinkRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.PlaylistLink'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      summary: Update playlist link settings
+      tags:
+      - links
+  /api/links/{id}/sync/preview:
+    post:
+      description: Computes snapshot diff, auto-matches high-confidence tracks, flags
+        conflicts and unmatched tracks, and persists a preview run
+      parameters:
+      - description: Link ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.SyncRun'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      summary: Generate a sync diff preview
+      tags:
+      - sync
+  /api/links/mirror:
+    post:
+      consumes:
+      - application/json
+      description: Creates a one-way public mirror link; the owned target playlist
+        is created only when Apply Sync is confirmed
+      parameters:
+      - description: Public playlist source
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/playlist-sync_internal_models.MirrorPublicPlaylistRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.PlaylistLink'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      summary: Mirror a public playlist to the other platform
+      tags:
+      - links
+  /api/playlists/{platform}:
+    get:
+      description: Lists playlists from the connected Spotify or YouTube Music account
+      parameters:
+      - description: Platform (spotify or ytmusic)
+        in: path
+        name: platform
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/playlist-sync_internal_models.Playlist'
+            type: array
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      summary: List playlists for a platform
+      tags:
+      - playlists
+  /api/playlists/{platform}/{playlistId}:
+    get:
+      description: Fetches metadata and track list for an owned or public playlist
+        on Spotify or YouTube Music
+      parameters:
+      - description: Platform (spotify or ytmusic)
+        in: path
+        name: platform
+        required: true
+        type: string
+      - description: Playlist ID or URL
+        in: path
+        name: playlistId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.PlaylistDetail'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      summary: Get playlist details and tracks
+      tags:
+      - playlists
+  /api/sync-runs:
+    get:
+      description: Lists recent sync runs, optionally filtered by link_id
+      parameters:
+      - description: Filter by link ID
+        in: query
+        name: link_id
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/playlist-sync_internal_models.SyncRun'
+            type: array
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      summary: List sync run history
+      tags:
+      - sync
+  /api/sync-runs/{runId}:
+    get:
+      description: Returns a sync run and all planned or applied track items
+      parameters:
+      - description: Sync Run ID
+        in: path
+        name: runId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.SyncRun'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      summary: Get a sync run with items
+      tags:
+      - sync
+  /api/sync-runs/{runId}/apply:
+    post:
+      consumes:
+      - application/json
+      description: Applies approved operations and user resolutions from a preview
+        sync run and updates the link snapshot
+      parameters:
+      - description: Sync Run ID
+        in: path
+        name: runId
+        required: true
+        type: string
+      - description: Manual resolutions for conflicts and unmatched tracks
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/playlist-sync_internal_models.ApplySyncRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.SyncRun'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      summary: Apply a previewed sync run
+      tags:
+      - sync
+  /health:
+    get:
+      description: Returns the health status of the API
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Health check
+      tags:
+      - health
+swagger: "2.0"

@@ -1,0 +1,512 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"playlist-sync/internal/db"
+	"playlist-sync/internal/models"
+	"playlist-sync/internal/providers"
+
+	"golang.org/x/oauth2"
+)
+
+var (
+	ErrPlatformNotConnected = errors.New("platform account is not connected")
+	ErrAlreadyApplied       = errors.New("sync run has already been applied")
+)
+
+type SyncService struct {
+	store             *db.Store
+	spotifyOAuth      *providers.SpotifyOAuth
+	youtubeOAuth      *providers.YouTubeOAuth
+	ytmusicServiceURL string
+}
+
+func NewSyncService(store *db.Store, spotifyOAuth *providers.SpotifyOAuth, youtubeOAuth *providers.YouTubeOAuth, ytmusicServiceURL string) *SyncService {
+	return &SyncService{
+		store:             store,
+		spotifyOAuth:      spotifyOAuth,
+		youtubeOAuth:      youtubeOAuth,
+		ytmusicServiceURL: ytmusicServiceURL,
+	}
+}
+
+func (s *SyncService) GetSpotifyProvider(ctx context.Context, userID string) (*providers.SpotifyProvider, error) {
+	var token oauth2.Token
+	cred, err := s.store.GetCredential(ctx, userID, models.PlatformSpotify, &token)
+	if errors.Is(err, db.ErrNotFound) {
+		return nil, ErrPlatformNotConnected
+	}
+	if err != nil {
+		return nil, err
+	}
+	client, httpClient, err := s.spotifyOAuth.Client(ctx, &token, func(refreshed *oauth2.Token) {
+		var exp *time.Time
+		if !refreshed.Expiry.IsZero() {
+			t := refreshed.Expiry
+			exp = &t
+		}
+		_ = s.store.UpsertCredential(ctx, userID, models.PlatformSpotify, refreshed, cred.AccountID, cred.DisplayName, exp)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return providers.NewSpotifyProvider(client, httpClient, cred.AccountID), nil
+}
+
+func (s *SyncService) GetYTMusicProvider(ctx context.Context, userID string, required bool) (*providers.HybridYTMusicProvider, error) {
+	var token oauth2.Token
+	cred, err := s.store.GetCredential(ctx, userID, models.PlatformYTMusic, &token)
+	if errors.Is(err, db.ErrNotFound) {
+		if required {
+			return nil, ErrPlatformNotConnected
+		}
+		return providers.NewHybridYTMusicProvider(nil, s.ytmusicServiceURL, ""), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	httpClient, err := s.youtubeOAuth.Client(ctx, &token, func(refreshed *oauth2.Token) {
+		var exp *time.Time
+		if !refreshed.Expiry.IsZero() {
+			t := refreshed.Expiry
+			exp = &t
+		}
+		_ = s.store.UpsertCredential(ctx, userID, models.PlatformYTMusic, refreshed, cred.AccountID, cred.DisplayName, exp)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return providers.NewHybridYTMusicProvider(httpClient, s.ytmusicServiceURL, cred.AccountID), nil
+}
+
+func (s *SyncService) PreviewSync(ctx context.Context, userID, linkID string) (models.SyncRun, error) {
+	link, err := s.store.GetLink(ctx, userID, linkID)
+	if err != nil {
+		return models.SyncRun{}, err
+	}
+
+	sp, err := s.GetSpotifyProvider(ctx, userID)
+	if err != nil {
+		return models.SyncRun{}, fmt.Errorf("spotify: %w", err)
+	}
+	yt, err := s.GetYTMusicProvider(ctx, userID, true)
+	if err != nil {
+		return models.SyncRun{}, fmt.Errorf("ytmusic: %w", err)
+	}
+
+	var spTracks, ytTracks []models.Track
+	if link.SpotifyPlaylistID != "" {
+		spDetail, err := sp.GetPlaylist(ctx, link.SpotifyPlaylistID)
+		if err != nil {
+			return models.SyncRun{}, err
+		}
+		spTracks = spDetail.Tracks
+	}
+	if link.YTMusicPlaylistID != "" {
+		ytDetail, err := yt.GetPlaylist(ctx, link.YTMusicPlaylistID)
+		if err != nil {
+			return models.SyncRun{}, err
+		}
+		ytTracks = ytDetail.Tracks
+	}
+
+	snapshot, err := s.store.GetSnapshot(ctx, link.ID)
+	if err != nil {
+		return models.SyncRun{}, err
+	}
+	mappings, err := s.store.ListTrackMappings(ctx, userID)
+	if err != nil {
+		return models.SyncRun{}, err
+	}
+
+	spToYT := make(map[string]string, len(mappings))
+	ytToSP := make(map[string]string, len(mappings))
+	for _, m := range mappings {
+		spToYT[m.SpotifyTrackID] = m.YTMusicVideoID
+		ytToSP[m.YTMusicVideoID] = m.SpotifyTrackID
+	}
+
+	diff := ComputeDiff(link, spTracks, ytTracks, snapshot, mappings)
+	items := make([]models.SyncRunItem, 0, len(diff.Ops))
+	var summary models.SyncRunSummary
+
+	for _, op := range diff.Ops {
+		item := models.SyncRunItem{
+			Action:         op.Action,
+			SourcePlatform: op.SourcePlatform,
+			TargetPlatform: op.TargetPlatform,
+			SourceTrack:    op.SourceTrack,
+			MatchedTrack:   op.MatchedTrack,
+			Candidates:     []models.Track{},
+		}
+
+		switch op.Action {
+		case models.ActionConflict:
+			item.Resolution = models.ResolutionPending
+			summary.Conflicts++
+		case models.ActionRemoveFromSpotify:
+			item.Resolution = models.ResolutionAuto
+			summary.RemovedFromSpotify++
+		case models.ActionRemoveFromYTMusic:
+			item.Resolution = models.ResolutionAuto
+			summary.RemovedFromYTMusic++
+		case models.ActionAddToYTMusic:
+			s.resolveAddMatch(ctx, yt, op.SourceTrack, spToYT[op.SourceTrack.ID], &item)
+			if item.Resolution == models.ResolutionAuto {
+				summary.AddedToYTMusic++
+			} else {
+				summary.Unmatched++
+			}
+		case models.ActionAddToSpotify:
+			s.resolveAddMatch(ctx, sp, op.SourceTrack, ytToSP[op.SourceTrack.ID], &item)
+			if item.Resolution == models.ResolutionAuto {
+				summary.AddedToSpotify++
+			} else {
+				summary.Unmatched++
+			}
+		}
+		items = append(items, item)
+	}
+
+	return s.store.CreateSyncRun(ctx, userID, link.ID, "preview", summary, items)
+}
+
+func (s *SyncService) resolveAddMatch(ctx context.Context, target providers.MusicProvider, src models.Track, cachedTargetID string, item *models.SyncRunItem) {
+	query := BuildSearchQuery(src)
+	candidates, err := target.SearchTracks(ctx, query, 20)
+	if err != nil {
+		item.ErrorMessage = err.Error()
+		item.Action = models.ActionUnmatched
+		item.Resolution = models.ResolutionPending
+		return
+	}
+
+	if cachedTargetID != "" {
+		for i := range candidates {
+			if candidates[i].ID == cachedTargetID {
+				match := candidates[i]
+				item.MatchedTrack = &match
+				item.SelectedTargetID = match.ID
+				item.Confidence = 1.0
+				item.Candidates = limitCandidates(candidates, 5)
+				item.Resolution = models.ResolutionAuto
+				return
+			}
+		}
+		match := models.Track{ID: cachedTargetID, Title: src.Title, Artists: src.Artists, DurationMS: src.DurationMS}
+		item.MatchedTrack = &match
+		item.SelectedTargetID = cachedTargetID
+		item.Confidence = 1.0
+		item.Candidates = limitCandidates(candidates, 5)
+		item.Resolution = models.ResolutionAuto
+		return
+	}
+
+	best, confidence, ranked := RankCandidates(src, candidates)
+	// YT Music songs search sometimes buries official releases; try alternate query and videos fallback.
+	if yt, ok := target.(*providers.HybridYTMusicProvider); ok && confidence < 0.90 {
+		if alt, err := yt.SearchTracksWithFilter(ctx, BuildFallbackSearchQuery(src), 20, "songs"); err == nil {
+			candidates = append(candidates, alt...)
+			best, confidence, ranked = RankCandidates(src, candidates)
+		}
+		if confidence < AutoMatchThreshold {
+			if vids, err := yt.SearchTracksWithFilter(ctx, query, 20, "videos"); err == nil {
+				candidates = append(candidates, vids...)
+				best, confidence, ranked = RankCandidates(src, candidates)
+			}
+		}
+	}
+
+	item.Candidates = limitCandidates(ranked, 5)
+	item.Confidence = confidence
+	if best != nil && confidence >= AutoMatchThreshold {
+		item.MatchedTrack = best
+		item.SelectedTargetID = best.ID
+		item.Resolution = models.ResolutionAuto
+		return
+	}
+	item.MatchedTrack = best
+	item.Action = models.ActionUnmatched
+	item.Resolution = models.ResolutionPending
+}
+
+func limitCandidates(tracks []models.Track, n int) []models.Track {
+	if len(tracks) <= n {
+		return tracks
+	}
+	return tracks[:n]
+}
+
+func (s *SyncService) ApplySync(ctx context.Context, userID, runID string, req models.ApplySyncRequest) (models.SyncRun, error) {
+	run, err := s.store.GetSyncRun(ctx, userID, runID)
+	if err != nil {
+		return models.SyncRun{}, err
+	}
+	if run.Status == "applied" {
+		return models.SyncRun{}, ErrAlreadyApplied
+	}
+	link, err := s.store.GetLink(ctx, userID, run.LinkID)
+	if err != nil {
+		return models.SyncRun{}, err
+	}
+	sp, err := s.GetSpotifyProvider(ctx, userID)
+	if err != nil {
+		return models.SyncRun{}, err
+	}
+	yt, err := s.GetYTMusicProvider(ctx, userID, true)
+	if err != nil {
+		return models.SyncRun{}, err
+	}
+
+	resByID := make(map[string]models.ItemResolutionInput, len(req.Resolutions))
+	for _, r := range req.Resolutions {
+		resByID[r.ItemID] = r
+	}
+
+	var addToSP, rmFromSP, addToYT, rmFromYT []models.Track
+	var newMappings []models.TrackMapping
+	var summary models.SyncRunSummary
+
+	for i := range run.Items {
+		item := &run.Items[i]
+		if override, ok := resByID[item.ID]; ok {
+			item.Resolution = override.Resolution
+			if override.SelectedTargetID != "" {
+				item.SelectedTargetID = override.SelectedTargetID
+			}
+		}
+
+		if item.Resolution == models.ResolutionSkipped {
+			summary.Skipped++
+			continue
+		}
+
+		switch item.Action {
+		case models.ActionConflict:
+			switch item.Resolution {
+			case models.ResolutionKeepSpotify:
+				if item.MatchedTrack != nil && item.MatchedTrack.ID != "" {
+					rmFromYT = append(rmFromYT, *item.MatchedTrack)
+					summary.RemovedFromYTMusic++
+				}
+			case models.ResolutionKeepYTMusic:
+				if item.MatchedTrack != nil && item.MatchedTrack.ID != "" {
+					rmFromSP = append(rmFromSP, *item.MatchedTrack)
+					summary.RemovedFromSpotify++
+				}
+			case models.ResolutionDeleteBoth:
+				rmFromSP = append(rmFromSP, item.SourceTrack)
+				if item.MatchedTrack != nil {
+					rmFromYT = append(rmFromYT, *item.MatchedTrack)
+				}
+				summary.RemovedFromSpotify++
+				summary.RemovedFromYTMusic++
+			default:
+				summary.Skipped++
+			}
+		case models.ActionAddToYTMusic, models.ActionUnmatched:
+			if item.TargetPlatform == models.PlatformYTMusic {
+				targetID := pickTargetID(item)
+				if targetID == "" {
+					summary.Skipped++
+					continue
+				}
+				addToYT = append(addToYT, models.Track{ID: targetID})
+				newMappings = append(newMappings, models.TrackMapping{
+					SpotifyTrackID: item.SourceTrack.ID,
+					YTMusicVideoID: targetID,
+					Title:          item.SourceTrack.Title,
+					Artist:         PrimaryArtist(item.SourceTrack),
+					DurationMS:     item.SourceTrack.DurationMS,
+					ISRC:           item.SourceTrack.ISRC,
+					Confidence:     item.Confidence,
+					Source:         mappingSource(item.Resolution),
+				})
+				summary.AddedToYTMusic++
+			} else if item.TargetPlatform == models.PlatformSpotify {
+				targetID := pickTargetID(item)
+				if targetID == "" {
+					summary.Skipped++
+					continue
+				}
+				addToSP = append(addToSP, models.Track{ID: targetID})
+				newMappings = append(newMappings, models.TrackMapping{
+					SpotifyTrackID: targetID,
+					YTMusicVideoID: item.SourceTrack.ID,
+					Title:          item.SourceTrack.Title,
+					Artist:         PrimaryArtist(item.SourceTrack),
+					DurationMS:     item.SourceTrack.DurationMS,
+					ISRC:           item.SourceTrack.ISRC,
+					Confidence:     item.Confidence,
+					Source:         mappingSource(item.Resolution),
+				})
+				summary.AddedToSpotify++
+			}
+		case models.ActionAddToSpotify:
+			targetID := pickTargetID(item)
+			if targetID == "" {
+				summary.Skipped++
+				continue
+			}
+			addToSP = append(addToSP, models.Track{ID: targetID})
+			newMappings = append(newMappings, models.TrackMapping{
+				SpotifyTrackID: targetID,
+				YTMusicVideoID: item.SourceTrack.ID,
+				Title:          item.SourceTrack.Title,
+				Artist:         PrimaryArtist(item.SourceTrack),
+				DurationMS:     item.SourceTrack.DurationMS,
+				ISRC:           item.SourceTrack.ISRC,
+				Confidence:     item.Confidence,
+				Source:         mappingSource(item.Resolution),
+			})
+			summary.AddedToSpotify++
+		case models.ActionRemoveFromSpotify:
+			rmFromSP = append(rmFromSP, item.SourceTrack)
+			summary.RemovedFromSpotify++
+		case models.ActionRemoveFromYTMusic:
+			rmFromYT = append(rmFromYT, item.SourceTrack)
+			summary.RemovedFromYTMusic++
+		}
+	}
+
+	var applyErr error
+	// Create deferred target playlist only once the user confirms Apply Sync.
+	if (len(addToSP) > 0 || len(rmFromSP) > 0) && link.SpotifyPlaylistID == "" {
+		created, err := sp.CreatePlaylist(ctx, link.Name, "Public playlist mirror from YouTube Music", false)
+		if err != nil {
+			applyErr = err
+			summary.Failed += len(addToSP)
+		} else {
+			link.SpotifyPlaylistID = created.ID
+			_, _ = s.store.UpdateLink(ctx, link)
+		}
+	}
+	if (len(addToYT) > 0 || len(rmFromYT) > 0) && link.YTMusicPlaylistID == "" {
+		created, err := yt.CreatePlaylist(ctx, link.Name, "Public playlist mirror from Spotify", false)
+		if err != nil {
+			applyErr = err
+			summary.Failed += len(addToYT)
+		} else {
+			link.YTMusicPlaylistID = created.ID
+			_, _ = s.store.UpdateLink(ctx, link)
+		}
+	}
+
+	if applyErr == nil && len(addToSP) > 0 {
+		if err := sp.AddTracks(ctx, link.SpotifyPlaylistID, addToSP); err != nil {
+			applyErr = err
+			summary.Failed += len(addToSP)
+		}
+	}
+	if applyErr == nil && len(rmFromSP) > 0 {
+		if err := sp.RemoveTracks(ctx, link.SpotifyPlaylistID, rmFromSP); err != nil {
+			applyErr = err
+			summary.Failed += len(rmFromSP)
+		}
+	}
+	if applyErr == nil && len(addToYT) > 0 {
+		if err := yt.AddTracks(ctx, link.YTMusicPlaylistID, addToYT); err != nil {
+			applyErr = err
+			summary.Failed += len(addToYT)
+		}
+	}
+	if applyErr == nil && len(rmFromYT) > 0 {
+		if err := yt.RemoveTracks(ctx, link.YTMusicPlaylistID, rmFromYT); err != nil {
+			applyErr = err
+			summary.Failed += len(rmFromYT)
+		}
+	}
+
+	for _, m := range newMappings {
+		_ = s.store.UpsertTrackMapping(ctx, userID, m)
+	}
+
+	status := "applied"
+	if applyErr != nil {
+		status = "failed"
+	} else {
+		if err := s.rebuildSnapshot(ctx, userID, link, sp, yt); err == nil {
+			_ = s.store.MarkLinkSynced(ctx, link.ID)
+		}
+	}
+
+	if err := s.store.UpdateSyncRunResult(ctx, run.ID, status, summary, run.Items); err != nil {
+		return models.SyncRun{}, err
+	}
+	run.Status = status
+	run.Summary = summary
+	now := time.Now()
+	run.AppliedAt = &now
+	return run, applyErr
+}
+
+func (s *SyncService) rebuildSnapshot(ctx context.Context, userID string, link models.PlaylistLink, sp *providers.SpotifyProvider, yt *providers.HybridYTMusicProvider) error {
+	spDetail, err := sp.GetPlaylist(ctx, link.SpotifyPlaylistID)
+	if err != nil {
+		return err
+	}
+	ytDetail, err := yt.GetPlaylist(ctx, link.YTMusicPlaylistID)
+	if err != nil {
+		return err
+	}
+	mappings, err := s.store.ListTrackMappings(ctx, userID)
+	if err != nil {
+		return err
+	}
+	spToYT := make(map[string]string, len(mappings))
+	for _, m := range mappings {
+		spToYT[m.SpotifyTrackID] = m.YTMusicVideoID
+	}
+	ytByID := make(map[string]models.Track, len(ytDetail.Tracks))
+	ytByKey := make(map[string]models.Track, len(ytDetail.Tracks))
+	for _, t := range ytDetail.Tracks {
+		ytByID[t.ID] = t
+		ytByKey[CanonicalKey(t)] = t
+	}
+
+	entries := make([]models.SnapshotEntry, 0, len(spDetail.Tracks))
+	seen := make(map[string]bool)
+	for _, spT := range spDetail.Tracks {
+		var ytT models.Track
+		ok := false
+		if ytID, exists := spToYT[spT.ID]; exists {
+			ytT, ok = ytByID[ytID]
+		}
+		if !ok {
+			ytT, ok = ytByKey[CanonicalKey(spT)]
+		}
+		if ok && !seen[spT.ID+":"+ytT.ID] {
+			seen[spT.ID+":"+ytT.ID] = true
+			entries = append(entries, models.SnapshotEntry{
+				CanonicalKey:   CanonicalKey(spT),
+				SpotifyTrackID: spT.ID,
+				YTMusicVideoID: ytT.ID,
+				Title:          spT.Title,
+				Artist:         PrimaryArtist(spT),
+				DurationMS:     spT.DurationMS,
+			})
+		}
+	}
+	return s.store.SaveSnapshot(ctx, link.ID, entries)
+}
+
+func pickTargetID(item *models.SyncRunItem) string {
+	if item.SelectedTargetID != "" {
+		return item.SelectedTargetID
+	}
+	if item.Resolution == models.ResolutionAuto && item.MatchedTrack != nil {
+		return item.MatchedTrack.ID
+	}
+	return ""
+}
+
+func mappingSource(resolution string) string {
+	if resolution == models.ResolutionSelected {
+		return "manual"
+	}
+	return "auto"
+}
