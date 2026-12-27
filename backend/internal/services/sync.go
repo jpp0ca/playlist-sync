@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log"
+	"net/http"
 	"time"
 
 	"playlist-sync/internal/db"
@@ -16,6 +19,7 @@ import (
 var (
 	ErrPlatformNotConnected = errors.New("platform account is not connected")
 	ErrAlreadyApplied       = errors.New("sync run has already been applied")
+	ErrRunInProgress        = errors.New("sync run is already running")
 )
 
 type SyncService struct {
@@ -23,6 +27,7 @@ type SyncService struct {
 	spotifyOAuth      *providers.SpotifyOAuth
 	youtubeOAuth      *providers.YouTubeOAuth
 	ytmusicServiceURL string
+	jobs              *JobQueue
 }
 
 func NewSyncService(store *db.Store, spotifyOAuth *providers.SpotifyOAuth, youtubeOAuth *providers.YouTubeOAuth, ytmusicServiceURL string) *SyncService {
@@ -31,6 +36,7 @@ func NewSyncService(store *db.Store, spotifyOAuth *providers.SpotifyOAuth, youtu
 		spotifyOAuth:      spotifyOAuth,
 		youtubeOAuth:      youtubeOAuth,
 		ytmusicServiceURL: ytmusicServiceURL,
+		jobs:              NewJobQueue(2, 64),
 	}
 }
 
@@ -83,44 +89,77 @@ func (s *SyncService) GetYTMusicProvider(ctx context.Context, userID string, req
 	return providers.NewHybridYTMusicProvider(httpClient, s.ytmusicServiceURL, cred.AccountID), nil
 }
 
-func (s *SyncService) PreviewSync(ctx context.Context, userID, linkID string) (models.SyncRun, error) {
-	link, err := s.store.GetLink(ctx, userID, linkID)
+// StartPreviewJob validates prerequisites, persists a queued sync run, and computes the diff/matches asynchronously.
+func (s *SyncService) StartPreviewJob(ctx context.Context, userID, linkID string) (models.SyncRun, error) {
+	if _, err := s.store.GetLink(ctx, userID, linkID); err != nil {
+		return models.SyncRun{}, err
+	}
+	if _, err := s.GetSpotifyProvider(ctx, userID); err != nil {
+		return models.SyncRun{}, fmt.Errorf("spotify: %w", err)
+	}
+	if _, err := s.GetYTMusicProvider(ctx, userID, true); err != nil {
+		return models.SyncRun{}, fmt.Errorf("ytmusic: %w", err)
+	}
+
+	run, err := s.store.CreateSyncRun(ctx, userID, linkID, models.RunStatusPreviewQueued, models.SyncRunSummary{}, nil)
 	if err != nil {
 		return models.SyncRun{}, err
 	}
+	_ = s.store.UpdateSyncRunProgress(ctx, run.ID, models.RunStatusPreviewQueued, 0, 0, "Queued preview job")
+	run.ProgressMessage = "Queued preview job"
 
+	s.jobs.Enqueue(func() {
+		s.executePreview(context.Background(), userID, linkID, run.ID)
+	})
+	return run, nil
+}
+
+func (s *SyncService) executePreview(ctx context.Context, userID, linkID, runID string) {
+	_ = s.store.UpdateSyncRunProgress(ctx, runID, models.RunStatusPreviewRunning, 0, 0, "Fetching playlists from Spotify and YouTube Music")
+
+	link, err := s.store.GetLink(ctx, userID, linkID)
+	if err != nil {
+		_ = s.store.FailSyncRun(ctx, runID, err.Error())
+		return
+	}
 	sp, err := s.GetSpotifyProvider(ctx, userID)
 	if err != nil {
-		return models.SyncRun{}, fmt.Errorf("spotify: %w", err)
+		_ = s.store.FailSyncRun(ctx, runID, "spotify: "+err.Error())
+		return
 	}
 	yt, err := s.GetYTMusicProvider(ctx, userID, true)
 	if err != nil {
-		return models.SyncRun{}, fmt.Errorf("ytmusic: %w", err)
+		_ = s.store.FailSyncRun(ctx, runID, "ytmusic: "+err.Error())
+		return
 	}
 
 	var spTracks, ytTracks []models.Track
 	if link.SpotifyPlaylistID != "" {
 		spDetail, err := sp.GetPlaylist(ctx, link.SpotifyPlaylistID)
 		if err != nil {
-			return models.SyncRun{}, err
+			_ = s.store.FailSyncRun(ctx, runID, err.Error())
+			return
 		}
 		spTracks = spDetail.Tracks
 	}
 	if link.YTMusicPlaylistID != "" {
 		ytDetail, err := yt.GetPlaylist(ctx, link.YTMusicPlaylistID)
 		if err != nil {
-			return models.SyncRun{}, err
+			_ = s.store.FailSyncRun(ctx, runID, err.Error())
+			return
 		}
 		ytTracks = ytDetail.Tracks
 	}
 
 	snapshot, err := s.store.GetSnapshot(ctx, link.ID)
 	if err != nil {
-		return models.SyncRun{}, err
+		_ = s.store.FailSyncRun(ctx, runID, err.Error())
+		return
 	}
 	mappings, err := s.store.ListTrackMappings(ctx, userID)
 	if err != nil {
-		return models.SyncRun{}, err
+		_ = s.store.FailSyncRun(ctx, runID, err.Error())
+		return
 	}
 
 	spToYT := make(map[string]string, len(mappings))
@@ -129,7 +168,6 @@ func (s *SyncService) PreviewSync(ctx context.Context, userID, linkID string) (m
 		spToYT[m.SpotifyTrackID] = m.YTMusicVideoID
 		ytToSP[m.YTMusicVideoID] = m.SpotifyTrackID
 	}
-
 	spExistingIDs := make(map[string]bool, len(spTracks))
 	for _, t := range spTracks {
 		spExistingIDs[t.ID] = true
@@ -140,10 +178,15 @@ func (s *SyncService) PreviewSync(ctx context.Context, userID, linkID string) (m
 	}
 
 	diff := ComputeDiff(link, spTracks, ytTracks, snapshot, mappings)
-	items := make([]models.SyncRunItem, 0, len(diff.Ops))
+	totalOps := len(diff.Ops)
+	_ = s.store.UpdateSyncRunProgress(ctx, runID, models.RunStatusPreviewRunning, 0, totalOps, fmt.Sprintf("Matching %d track changes", totalOps))
+
+	items := make([]models.SyncRunItem, 0, totalOps)
 	var summary models.SyncRunSummary
 
-	for _, op := range diff.Ops {
+	for idx, op := range diff.Ops {
+		_ = s.store.UpdateSyncRunProgress(ctx, runID, models.RunStatusPreviewRunning, idx+1, totalOps, fmt.Sprintf("Matching %d/%d: %s", idx+1, totalOps, op.SourceTrack.Title))
+
 		item := models.SyncRunItem{
 			Action:         op.Action,
 			SourcePlatform: op.SourcePlatform,
@@ -185,7 +228,9 @@ func (s *SyncService) PreviewSync(ctx context.Context, userID, linkID string) (m
 		items = append(items, item)
 	}
 
-	return s.store.CreateSyncRun(ctx, userID, link.ID, "preview", summary, items)
+	if err := s.store.CompletePreviewRun(ctx, runID, summary, items); err != nil {
+		_ = s.store.FailSyncRun(ctx, runID, err.Error())
+	}
 }
 
 // resolveAddMatch returns true when the resolved target track already exists in targetExistingIDs (skip duplicate).
@@ -262,30 +307,67 @@ func limitCandidates(tracks []models.Track, n int) []models.Track {
 	return tracks[:n]
 }
 
-func (s *SyncService) ApplySync(ctx context.Context, userID, runID string, req models.ApplySyncRequest) (models.SyncRun, error) {
+// StartApplyJob saves user resolutions, marks the run queued, and executes playlist mutations asynchronously.
+func (s *SyncService) StartApplyJob(ctx context.Context, userID, runID string, req models.ApplySyncRequest) (models.SyncRun, error) {
 	run, err := s.store.GetSyncRun(ctx, userID, runID)
 	if err != nil {
 		return models.SyncRun{}, err
 	}
-	if run.Status == "applied" {
+	if run.Status == models.RunStatusApplied {
 		return models.SyncRun{}, ErrAlreadyApplied
 	}
-	link, err := s.store.GetLink(ctx, userID, run.LinkID)
-	if err != nil {
-		return models.SyncRun{}, err
-	}
-	sp, err := s.GetSpotifyProvider(ctx, userID)
-	if err != nil {
-		return models.SyncRun{}, err
-	}
-	yt, err := s.GetYTMusicProvider(ctx, userID, true)
-	if err != nil {
-		return models.SyncRun{}, err
+	if run.Status == models.RunStatusApplyQueued || run.Status == models.RunStatusApplying ||
+		run.Status == models.RunStatusPreviewQueued || run.Status == models.RunStatusPreviewRunning {
+		return models.SyncRun{}, ErrRunInProgress
 	}
 
 	resByID := make(map[string]models.ItemResolutionInput, len(req.Resolutions))
 	for _, r := range req.Resolutions {
 		resByID[r.ItemID] = r
+	}
+	for i := range run.Items {
+		if override, ok := resByID[run.Items[i].ID]; ok {
+			run.Items[i].Resolution = override.Resolution
+			if override.SelectedTargetID != "" {
+				run.Items[i].SelectedTargetID = override.SelectedTargetID
+			}
+		}
+	}
+	if err := s.store.SaveRunResolutions(ctx, run.Items); err != nil {
+		return models.SyncRun{}, err
+	}
+	if err := s.store.UpdateSyncRunProgress(ctx, run.ID, models.RunStatusApplyQueued, 0, len(run.Items), "Queued apply job"); err != nil {
+		return models.SyncRun{}, err
+	}
+	run.Status = models.RunStatusApplyQueued
+	run.ProgressMessage = "Queued apply job"
+
+	s.jobs.Enqueue(func() {
+		s.executeApply(context.Background(), userID, run.ID)
+	})
+	return run, nil
+}
+
+func (s *SyncService) executeApply(ctx context.Context, userID, runID string) {
+	run, err := s.store.GetSyncRun(ctx, userID, runID)
+	if err != nil {
+		_ = s.store.FailSyncRun(ctx, runID, err.Error())
+		return
+	}
+	link, err := s.store.GetLink(ctx, userID, run.LinkID)
+	if err != nil {
+		_ = s.store.FailSyncRun(ctx, runID, err.Error())
+		return
+	}
+	sp, err := s.GetSpotifyProvider(ctx, userID)
+	if err != nil {
+		_ = s.store.FailSyncRun(ctx, runID, err.Error())
+		return
+	}
+	yt, err := s.GetYTMusicProvider(ctx, userID, true)
+	if err != nil {
+		_ = s.store.FailSyncRun(ctx, runID, err.Error())
+		return
 	}
 
 	var addToSP, rmFromSP, addToYT, rmFromYT []models.Track
@@ -294,13 +376,6 @@ func (s *SyncService) ApplySync(ctx context.Context, userID, runID string, req m
 
 	for i := range run.Items {
 		item := &run.Items[i]
-		if override, ok := resByID[item.ID]; ok {
-			item.Resolution = override.Resolution
-			if override.SelectedTargetID != "" {
-				item.SelectedTargetID = override.SelectedTargetID
-			}
-		}
-
 		if item.Resolution == models.ResolutionSkipped {
 			summary.Skipped++
 			continue
@@ -336,7 +411,7 @@ func (s *SyncService) ApplySync(ctx context.Context, userID, runID string, req m
 					summary.Skipped++
 					continue
 				}
-				addToYT = append(addToYT, models.Track{ID: targetID})
+				addToYT = append(addToYT, models.Track{ID: targetID, Title: item.SourceTrack.Title})
 				newMappings = append(newMappings, models.TrackMapping{
 					SpotifyTrackID: item.SourceTrack.ID,
 					YTMusicVideoID: targetID,
@@ -354,7 +429,7 @@ func (s *SyncService) ApplySync(ctx context.Context, userID, runID string, req m
 					summary.Skipped++
 					continue
 				}
-				addToSP = append(addToSP, models.Track{ID: targetID})
+				addToSP = append(addToSP, models.Track{ID: targetID, Title: item.SourceTrack.Title})
 				newMappings = append(newMappings, models.TrackMapping{
 					SpotifyTrackID: targetID,
 					YTMusicVideoID: item.SourceTrack.ID,
@@ -373,7 +448,7 @@ func (s *SyncService) ApplySync(ctx context.Context, userID, runID string, req m
 				summary.Skipped++
 				continue
 			}
-			addToSP = append(addToSP, models.Track{ID: targetID})
+			addToSP = append(addToSP, models.Track{ID: targetID, Title: item.SourceTrack.Title})
 			newMappings = append(newMappings, models.TrackMapping{
 				SpotifyTrackID: targetID,
 				YTMusicVideoID: item.SourceTrack.ID,
@@ -394,9 +469,13 @@ func (s *SyncService) ApplySync(ctx context.Context, userID, runID string, req m
 		}
 	}
 
+	totalSteps := len(addToSP) + len(rmFromSP) + len(addToYT) + len(rmFromYT)
+	doneSteps := 0
 	var applyErr error
+
 	// Create deferred target playlist only once the user confirms Apply Sync.
 	if (len(addToSP) > 0 || len(rmFromSP) > 0) && link.SpotifyPlaylistID == "" {
+		_ = s.store.UpdateSyncRunProgress(ctx, run.ID, models.RunStatusApplying, doneSteps, totalSteps, "Creating target Spotify playlist and copying cover")
 		created, err := sp.CreatePlaylist(ctx, link.Name, "Public playlist mirror from YouTube Music", false)
 		if err != nil {
 			applyErr = err
@@ -404,9 +483,17 @@ func (s *SyncService) ApplySync(ctx context.Context, userID, runID string, req m
 		} else {
 			link.SpotifyPlaylistID = created.ID
 			_, _ = s.store.UpdateLink(ctx, link)
+			if srcDetail, err := yt.GetPlaylist(ctx, link.YTMusicPlaylistID); err == nil && srcDetail.CoverURL != "" {
+				if img, ct, err := downloadCoverImage(ctx, srcDetail.CoverURL); err == nil {
+					if err := sp.UploadCover(ctx, created.ID, img, ct); err != nil {
+						log.Printf("cover transfer to spotify skipped: %v", err)
+					}
+				}
+			}
 		}
 	}
 	if (len(addToYT) > 0 || len(rmFromYT) > 0) && link.YTMusicPlaylistID == "" {
+		_ = s.store.UpdateSyncRunProgress(ctx, run.ID, models.RunStatusApplying, doneSteps, totalSteps, "Creating target YouTube Music playlist and copying cover")
 		created, err := yt.CreatePlaylist(ctx, link.Name, "Public playlist mirror from Spotify", false)
 		if err != nil {
 			applyErr = err
@@ -414,28 +501,48 @@ func (s *SyncService) ApplySync(ctx context.Context, userID, runID string, req m
 		} else {
 			link.YTMusicPlaylistID = created.ID
 			_, _ = s.store.UpdateLink(ctx, link)
+			if srcDetail, err := sp.GetPlaylist(ctx, link.SpotifyPlaylistID); err == nil && srcDetail.CoverURL != "" {
+				if img, ct, err := downloadCoverImage(ctx, srcDetail.CoverURL); err == nil {
+					if err := yt.UploadCover(ctx, created.ID, img, ct); err != nil {
+						log.Printf("cover transfer to youtube skipped: %v", err)
+					}
+				}
+			}
 		}
 	}
 
 	if applyErr == nil && len(addToSP) > 0 {
+		_ = s.store.UpdateSyncRunProgress(ctx, run.ID, models.RunStatusApplying, doneSteps, totalSteps, fmt.Sprintf("Adding %d tracks to Spotify", len(addToSP)))
 		if err := sp.AddTracks(ctx, link.SpotifyPlaylistID, addToSP); err != nil {
 			applyErr = err
 			summary.Failed += len(addToSP)
+		} else {
+			doneSteps += len(addToSP)
 		}
 	}
 	if applyErr == nil && len(rmFromSP) > 0 {
+		_ = s.store.UpdateSyncRunProgress(ctx, run.ID, models.RunStatusApplying, doneSteps, totalSteps, fmt.Sprintf("Removing %d tracks from Spotify", len(rmFromSP)))
 		if err := sp.RemoveTracks(ctx, link.SpotifyPlaylistID, rmFromSP); err != nil {
 			applyErr = err
 			summary.Failed += len(rmFromSP)
+		} else {
+			doneSteps += len(rmFromSP)
 		}
 	}
 	if applyErr == nil && len(addToYT) > 0 {
-		if err := yt.AddTracks(ctx, link.YTMusicPlaylistID, addToYT); err != nil {
+		base := doneSteps
+		err := yt.AddTracksWithProgress(ctx, link.YTMusicPlaylistID, addToYT, func(done, _ int, track models.Track) {
+			_ = s.store.UpdateSyncRunProgress(ctx, run.ID, models.RunStatusApplying, base+done, totalSteps, fmt.Sprintf("Adding to YT Music (%d/%d): %s", done, len(addToYT), track.Title))
+		})
+		if err != nil {
 			applyErr = err
 			summary.Failed += len(addToYT)
+		} else {
+			doneSteps += len(addToYT)
 		}
 	}
 	if applyErr == nil && len(rmFromYT) > 0 {
+		_ = s.store.UpdateSyncRunProgress(ctx, run.ID, models.RunStatusApplying, doneSteps, totalSteps, fmt.Sprintf("Removing %d tracks from YT Music", len(rmFromYT)))
 		if err := yt.RemoveTracks(ctx, link.YTMusicPlaylistID, rmFromYT); err != nil {
 			applyErr = err
 			summary.Failed += len(rmFromYT)
@@ -446,23 +553,17 @@ func (s *SyncService) ApplySync(ctx context.Context, userID, runID string, req m
 		_ = s.store.UpsertTrackMapping(ctx, userID, m)
 	}
 
-	status := "applied"
+	status := models.RunStatusApplied
+	errMsg := ""
 	if applyErr != nil {
-		status = "failed"
+		status = models.RunStatusFailed
+		errMsg = applyErr.Error()
 	} else {
 		if err := s.rebuildSnapshot(ctx, userID, link, sp, yt); err == nil {
 			_ = s.store.MarkLinkSynced(ctx, link.ID)
 		}
 	}
-
-	if err := s.store.UpdateSyncRunResult(ctx, run.ID, status, summary, run.Items); err != nil {
-		return models.SyncRun{}, err
-	}
-	run.Status = status
-	run.Summary = summary
-	now := time.Now()
-	run.AppliedAt = &now
-	return run, applyErr
+	_ = s.store.UpdateSyncRunResultWithError(ctx, run.ID, status, summary, run.Items, errMsg)
 }
 
 func (s *SyncService) rebuildSnapshot(ctx context.Context, userID string, link models.PlaylistLink, sp *providers.SpotifyProvider, yt *providers.HybridYTMusicProvider) error {
@@ -530,4 +631,29 @@ func mappingSource(resolution string) string {
 		return "manual"
 	}
 	return "auto"
+}
+
+func downloadCoverImage(ctx context.Context, imageURL string) ([]byte, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, imageURL, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	client := &http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, "", fmt.Errorf("download cover returned %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 5*1024*1024))
+	if err != nil {
+		return nil, "", err
+	}
+	ct := resp.Header.Get("Content-Type")
+	if ct == "" {
+		ct = http.DetectContentType(data)
+	}
+	return data, ct, nil
 }

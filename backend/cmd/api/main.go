@@ -39,6 +39,9 @@ func main() {
 	}
 
 	store := db.NewStore(pool, cipher)
+	if err := store.FailStuckSyncRuns(ctx); err != nil {
+		log.Printf("warning: failed to clear stuck sync runs: %v", err)
+	}
 	spotifyOAuth := providers.NewSpotifyOAuth(cfg.SpotifyID, cfg.SpotifySecret, cfg.SpotifyRedirectURL)
 	youtubeOAuth := providers.NewYouTubeOAuth(cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURL)
 	syncService := services.NewSyncService(store, spotifyOAuth, youtubeOAuth, cfg.YTMusicServiceURL)

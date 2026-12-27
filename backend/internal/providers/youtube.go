@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"strings"
 	"time"
@@ -17,8 +19,9 @@ import (
 )
 
 const (
-	defaultYouTubeAPIBase = "https://www.googleapis.com/youtube/v3"
-	youtubeScope          = "https://www.googleapis.com/auth/youtube"
+	defaultYouTubeAPIBase    = "https://www.googleapis.com/youtube/v3"
+	defaultYouTubeUploadBase = "https://youtube.googleapis.com/upload/youtube/v3"
+	youtubeScope             = "https://www.googleapis.com/auth/youtube"
 )
 
 var googleOAuthEndpoint = oauth2.Endpoint{
@@ -76,6 +79,7 @@ type YouTubeChannel struct {
 // and public playlist reads (avoiding 100-unit YouTube Data API search quota costs).
 type HybridYTMusicProvider struct {
 	ytAPIBase     string
+	ytUploadBase  string
 	ytHTTPClient  *http.Client
 	sidecarBase   string
 	sidecarClient *http.Client
@@ -85,6 +89,7 @@ type HybridYTMusicProvider struct {
 func NewHybridYTMusicProvider(ytHTTPClient *http.Client, sidecarURL, channelID string) *HybridYTMusicProvider {
 	return &HybridYTMusicProvider{
 		ytAPIBase:     defaultYouTubeAPIBase,
+		ytUploadBase:  defaultYouTubeUploadBase,
 		ytHTTPClient:  ytHTTPClient,
 		sidecarBase:   strings.TrimRight(sidecarURL, "/"),
 		sidecarClient: &http.Client{Timeout: 30 * time.Second},
@@ -178,6 +183,9 @@ func (p *HybridYTMusicProvider) GetPlaylist(ctx context.Context, rawID string) (
 				Title       string `json:"title"`
 				Description string `json:"description"`
 				ChannelID   string `json:"channelId"`
+				Thumbnails  map[string]struct {
+					URL string `json:"url"`
+				} `json:"thumbnails"`
 			} `json:"snippet"`
 			Status struct {
 				PrivacyStatus string `json:"privacyStatus"`
@@ -192,6 +200,13 @@ func (p *HybridYTMusicProvider) GetPlaylist(ctx context.Context, rawID string) (
 		return p.getPublicPlaylistFromSidecar(ctx, playlistID)
 	}
 	meta := metaRes.Items[0]
+	coverURL := ""
+	for _, key := range []string{"maxres", "standard", "high", "medium", "default"} {
+		if thumb, ok := meta.Snippet.Thumbnails[key]; ok && thumb.URL != "" {
+			coverURL = thumb.URL
+			break
+		}
+	}
 
 	tracks := make([]models.Track, 0)
 	pageToken := ""
@@ -254,8 +269,73 @@ func (p *HybridYTMusicProvider) GetPlaylist(ctx context.Context, rawID string) (
 		IsPublic:    strings.EqualFold(meta.Status.PrivacyStatus, "public"),
 		IsOwned:     p.channelID == "" || meta.Snippet.ChannelID == p.channelID,
 		URL:         "https://music.youtube.com/playlist?list=" + meta.ID,
+		CoverURL:    coverURL,
 		Tracks:      tracks,
 	}, nil
+}
+
+// UploadCover uploads a 1:1 custom hero cover image using YouTube Data API v3 playlistImages.insert.
+func (p *HybridYTMusicProvider) UploadCover(ctx context.Context, playlistID string, imgBytes []byte, contentType string) error {
+	if p.ytHTTPClient == nil {
+		return fmt.Errorf("youtube oauth client is required to upload playlist cover")
+	}
+	if contentType == "" {
+		contentType = "image/jpeg"
+	}
+
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+
+	metaHeader := make(textproto.MIMEHeader)
+	metaHeader.Set("Content-Type", "application/json; charset=UTF-8")
+	metaPart, err := mw.CreatePart(metaHeader)
+	if err != nil {
+		return err
+	}
+	metaJSON, err := json.Marshal(map[string]any{
+		"snippet": map[string]string{
+			"playlistId": playlistID,
+			"type":       "hero",
+		},
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := metaPart.Write(metaJSON); err != nil {
+		return err
+	}
+
+	imgHeader := make(textproto.MIMEHeader)
+	imgHeader.Set("Content-Type", contentType)
+	imgPart, err := mw.CreatePart(imgHeader)
+	if err != nil {
+		return err
+	}
+	if _, err := imgPart.Write(imgBytes); err != nil {
+		return err
+	}
+	if err := mw.Close(); err != nil {
+		return err
+	}
+
+	endpoint := p.ytUploadBase + "/playlistImages?uploadType=multipart&part=snippet"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, &buf)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "multipart/related; boundary="+mw.Boundary())
+
+	resp, err := p.ytHTTPClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("youtube cover upload failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("youtube cover upload returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	return nil
 }
 
 func (p *HybridYTMusicProvider) CreatePlaylist(ctx context.Context, name, description string, public bool) (models.Playlist, error) {
@@ -297,9 +377,14 @@ func (p *HybridYTMusicProvider) CreatePlaylist(ctx context.Context, name, descri
 }
 
 func (p *HybridYTMusicProvider) AddTracks(ctx context.Context, playlistID string, tracks []models.Track) error {
+	return p.AddTracksWithProgress(ctx, playlistID, tracks, nil)
+}
+
+func (p *HybridYTMusicProvider) AddTracksWithProgress(ctx context.Context, playlistID string, tracks []models.Track, onProgress func(done, total int, track models.Track)) error {
 	if p.ytHTTPClient == nil {
 		return fmt.Errorf("youtube oauth client is required to add tracks")
 	}
+	total := len(tracks)
 	for i, t := range tracks {
 		if t.ID == "" {
 			continue
@@ -322,6 +407,9 @@ func (p *HybridYTMusicProvider) AddTracks(ctx context.Context, playlistID string
 		}
 		if err := p.doYTJSONWithRetry(ctx, http.MethodPost, "/playlistItems?part=snippet", body, nil); err != nil {
 			return fmt.Errorf("add track %s to youtube playlist: %w", t.ID, err)
+		}
+		if onProgress != nil {
+			onProgress(i+1, total, t)
 		}
 	}
 	return nil

@@ -12,18 +12,18 @@ import (
 )
 
 // PreviewSync godoc
-// @Summary      Generate a sync diff preview
-// @Description  Computes snapshot diff, auto-matches high-confidence tracks, flags conflicts and unmatched tracks, and persists a preview run
+// @Summary      Queue an async sync diff preview
+// @Description  Enqueues a background job that computes snapshot diff and matches tracks; poll GET /api/sync-runs/{runId} for progress and results
 // @Tags         sync
 // @Produce      json
 // @Param        id   path      string  true  "Link ID"
-// @Success      200  {object}  models.SyncRun
+// @Success      202  {object}  models.SyncRun
 // @Failure      401  {object}  models.ErrorResponse
 // @Failure      404  {object}  models.ErrorResponse
 // @Failure      502  {object}  models.ErrorResponse
 // @Router       /api/links/{id}/sync/preview [post]
 func (s *Server) PreviewSync(c *gin.Context) {
-	run, err := s.syncService.PreviewSync(c.Request.Context(), s.currentUserID(), c.Param("id"))
+	run, err := s.syncService.StartPreviewJob(c.Request.Context(), s.currentUserID(), c.Param("id"))
 	if errors.Is(err, db.ErrNotFound) {
 		c.JSON(http.StatusNotFound, models.ErrorResponse{Error: "link not found"})
 		return
@@ -36,18 +36,18 @@ func (s *Server) PreviewSync(c *gin.Context) {
 		c.JSON(http.StatusBadGateway, models.ErrorResponse{Error: err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, run)
+	c.JSON(http.StatusAccepted, run)
 }
 
 // ApplySync godoc
-// @Summary      Apply a previewed sync run
-// @Description  Applies approved operations and user resolutions from a preview sync run and updates the link snapshot
+// @Summary      Queue an async sync apply job
+// @Description  Saves manual resolutions and enqueues a background job to apply approved changes; poll GET /api/sync-runs/{runId} for progress
 // @Tags         sync
 // @Accept       json
 // @Produce      json
 // @Param        runId  path      string                   true  "Sync Run ID"
 // @Param        body   body      models.ApplySyncRequest  true  "Manual resolutions for conflicts and unmatched tracks"
-// @Success      200    {object}  models.SyncRun
+// @Success      202    {object}  models.SyncRun
 // @Failure      400    {object}  models.ErrorResponse
 // @Failure      404    {object}  models.ErrorResponse
 // @Failure      409    {object}  models.ErrorResponse
@@ -61,12 +61,12 @@ func (s *Server) ApplySync(c *gin.Context) {
 			return
 		}
 	}
-	run, err := s.syncService.ApplySync(c.Request.Context(), s.currentUserID(), c.Param("runId"), req)
+	run, err := s.syncService.StartApplyJob(c.Request.Context(), s.currentUserID(), c.Param("runId"), req)
 	if errors.Is(err, db.ErrNotFound) {
 		c.JSON(http.StatusNotFound, models.ErrorResponse{Error: "sync run not found"})
 		return
 	}
-	if errors.Is(err, services.ErrAlreadyApplied) {
+	if errors.Is(err, services.ErrAlreadyApplied) || errors.Is(err, services.ErrRunInProgress) {
 		c.JSON(http.StatusConflict, models.ErrorResponse{Error: err.Error()})
 		return
 	}
@@ -74,12 +74,12 @@ func (s *Server) ApplySync(c *gin.Context) {
 		c.JSON(http.StatusBadGateway, models.ErrorResponse{Error: err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, run)
+	c.JSON(http.StatusAccepted, run)
 }
 
 // ListSyncRuns godoc
 // @Summary      List sync run history
-// @Description  Lists recent sync runs, optionally filtered by link_id
+// @Description  Lists recent sync runs (including queued and running background jobs), optionally filtered by link_id
 // @Tags         sync
 // @Produce      json
 // @Param        link_id  query     string  false  "Filter by link ID"
@@ -96,8 +96,8 @@ func (s *Server) ListSyncRuns(c *gin.Context) {
 }
 
 // GetSyncRun godoc
-// @Summary      Get a sync run with items
-// @Description  Returns a sync run and all planned or applied track items
+// @Summary      Get a sync run with progress and items
+// @Description  Returns a sync run, live progress fields, and all planned or applied track items in original playlist order
 // @Tags         sync
 // @Produce      json
 // @Param        runId  path      string  true  "Sync Run ID"

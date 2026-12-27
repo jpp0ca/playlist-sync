@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api/client';
 import type { ItemResolutionInput, PlaylistLink, SyncRun, SyncRunItem } from '../api/types';
 
@@ -11,24 +11,24 @@ function formatDuration(ms: number) {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+function isPreviewActive(status?: string) {
+  return status === 'preview_queued' || status === 'preview_running';
+}
+
+function isApplyActive(status?: string) {
+  return status === 'apply_queued' || status === 'applying';
+}
+
 export default function SyncPreviewPage() {
   const { linkId, runId } = useParams();
+  const navigate = useNavigate();
   const [link, setLink] = useState<PlaylistLink | null>(null);
   const [run, setRun] = useState<SyncRun | null>(null);
   const [resolutions, setResolutions] = useState<Record<string, ItemResolutionInput>>({});
   const [loading, setLoading] = useState(true);
-  const [loadingStage, setLoadingStage] = useState<'fetch' | 'match'>('fetch');
-  const [elapsedSec, setElapsedSec] = useState(0);
-  const [applying, setApplying] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const startedKeyRef = useRef('');
-
-  useEffect(() => {
-    if (!loading) return;
-    setElapsedSec(0);
-    const id = window.setInterval(() => setElapsedSec((s) => s + 1), 1000);
-    return () => window.clearInterval(id);
-  }, [loading]);
 
   useEffect(() => {
     const key = runId ? `run:${runId}` : `link:${linkId ?? ''}`;
@@ -37,7 +37,6 @@ export default function SyncPreviewPage() {
 
     const load = async () => {
       setLoading(true);
-      setLoadingStage('fetch');
       setError('');
       try {
         if (runId) {
@@ -48,18 +47,38 @@ export default function SyncPreviewPage() {
         } else if (linkId) {
           const l = await api.getLink(linkId);
           setLink(l);
-          setLoadingStage('match');
-          const preview = await api.previewSync(linkId);
-          setRun(preview);
+          const queued = await api.previewSync(linkId);
+          setRun(queued);
+          // Replace URL so refreshing or navigating back from History tracks the same live job.
+          navigate(`/sync-runs/${queued.id}`, { replace: true });
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to build sync preview');
+        setError(err instanceof Error ? err.message : 'Failed to start sync preview');
       } finally {
         setLoading(false);
       }
     };
     void load();
-  }, [linkId, runId]);
+  }, [linkId, runId, navigate]);
+
+  // Poll backend while a preview or apply background worker job is active.
+  useEffect(() => {
+    if (!run || (!isPreviewActive(run.status) && !isApplyActive(run.status))) {
+      return;
+    }
+    const timer = window.setInterval(async () => {
+      try {
+        const refreshed = await api.getSyncRun(run.id);
+        setRun(refreshed);
+        if (refreshed.status === 'applied' && link) {
+          setLink(await api.getLink(link.id));
+        }
+      } catch {
+        // retry on next tick
+      }
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [run, link]);
 
   const setChoice = (item: SyncRunItem, resolution: string, selectedTargetId?: string) => {
     setResolutions((prev) => ({
@@ -74,19 +93,15 @@ export default function SyncPreviewPage() {
 
   const apply = async () => {
     if (!run) return;
-    setApplying(true);
+    setSubmitting(true);
     setError('');
     try {
-      const updated = await api.applySync(run.id, Object.values(resolutions));
-      setRun(updated);
-      if (link) {
-        const refreshed = await api.getLink(link.id);
-        setLink(refreshed);
-      }
+      const queued = await api.applySync(run.id, Object.values(resolutions));
+      setRun(queued);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to apply sync');
+      setError(err instanceof Error ? err.message : 'Failed to start apply sync');
     } finally {
-      setApplying(false);
+      setSubmitting(false);
     }
   };
 
@@ -100,62 +115,47 @@ export default function SyncPreviewPage() {
     }
   };
 
-  if (loading) {
-    const mins = Math.floor(elapsedSec / 60);
-    const secs = String(elapsedSec % 60).padStart(2, '0');
-    const stageIndex = loadingStage === 'fetch' ? 0 : elapsedSec < 3 ? 1 : 2;
-    const steps = [
-      'Loading playlist details from Spotify and YouTube Music',
-      'Comparing tracks against the last sync snapshot',
-      'Searching and ranking matches for new songs (~1s per new track)',
-    ];
+  const previewing = isPreviewActive(run?.status);
+  const applying = isApplyActive(run?.status);
+  const pct =
+    run && run.progress_total > 0
+      ? Math.min(100, Math.round((run.progress_current / run.progress_total) * 100))
+      : 10;
 
+  if (loading || previewing) {
     return (
-      <div className="max-w-xl mx-auto mt-10 rounded-xl border border-slate-800 bg-slate-900/70 p-6 space-y-6">
+      <div className="max-w-xl mx-auto mt-10 rounded-xl border border-slate-800 bg-slate-900/70 p-6 space-y-5">
         <div className="flex items-start gap-4">
-          <div className="h-9 w-9 shrink-0 rounded-full border-2 border-slate-700 border-t-emerald-400 animate-spin" />
+          <div className="h-9 w-9 shrink-0 rounded-full border-2 border-slate-700 border-t-sky-400 animate-spin" />
           <div className="space-y-1">
             <h1 className="text-lg font-semibold text-white">
               {link ? `Preparing preview: ${link.name}` : 'Preparing sync preview'}
             </h1>
-            <p className="text-xs text-slate-400">
-              Elapsed time: <span className="font-mono text-slate-200">{mins}:{secs}</span>
+            <p className="text-xs text-slate-300">
+              {run?.progress_message || 'Starting background worker...'}
             </p>
           </div>
         </div>
 
-        <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-          <div
-            className="h-full rounded-full bg-emerald-500 transition-all duration-700"
-            style={{ width: `${Math.min(92, 15 + stageIndex * 25 + elapsedSec * 1.1)}%` }}
-          />
+        <div className="space-y-1.5">
+          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+            <div
+              className="h-full rounded-full bg-sky-500 transition-all duration-500"
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+          {run && run.progress_total > 0 && (
+            <div className="flex justify-between text-xs text-slate-400 font-mono">
+              <span>
+                {run.progress_current} / {run.progress_total}
+              </span>
+              <span>{pct}%</span>
+            </div>
+          )}
         </div>
 
-        <ol className="space-y-2.5 text-sm">
-          {steps.map((label, idx) => {
-            const done = idx < stageIndex;
-            const active = idx === stageIndex;
-            return (
-              <li key={label} className="flex items-center gap-3">
-                <span
-                  className={`h-2.5 w-2.5 shrink-0 rounded-full ${
-                    done
-                      ? 'bg-emerald-400'
-                      : active
-                      ? 'bg-sky-400 animate-pulse'
-                      : 'bg-slate-700'
-                  }`}
-                />
-                <span className={done ? 'text-slate-300' : active ? 'text-white font-medium' : 'text-slate-500'}>
-                  {label}
-                </span>
-              </li>
-            );
-          })}
-        </ol>
-
         <p className="text-xs text-slate-400 border-t border-slate-800 pt-4">
-          No playlists will be created or modified until you review the results and click Apply Sync.
+          This runs in the background. You can navigate to Dashboard or History, or close this tab and come back anytime.
         </p>
       </div>
     );
@@ -184,7 +184,7 @@ export default function SyncPreviewPage() {
           </h1>
           {run && (
             <p className="text-sm text-slate-400 mt-1">
-              Status: <span className="font-medium text-white uppercase">{run.status}</span>
+              Status: <span className="font-medium text-white uppercase">{run.status.replace(/_/g, ' ')}</span>
             </p>
           )}
         </div>
@@ -192,10 +192,10 @@ export default function SyncPreviewPage() {
         {run && run.status === 'preview' && (
           <button
             onClick={() => void apply()}
-            disabled={applying}
+            disabled={submitting}
             className="px-4 py-2 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-sm font-medium text-white"
           >
-            {applying ? 'Applying...' : 'Apply Sync'}
+            {submitting ? 'Queuing...' : 'Apply Sync'}
           </button>
         )}
       </div>
@@ -206,10 +206,27 @@ export default function SyncPreviewPage() {
         </div>
       )}
 
-      {applying && (
-        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 flex items-center gap-3 text-sm text-emerald-100">
-          <div className="h-4 w-4 shrink-0 rounded-full border-2 border-emerald-400/40 border-t-emerald-300 animate-spin" />
-          <span>Creating target playlist (if needed) and applying approved track changes. Please keep this tab open.</span>
+      {run?.status === 'failed' && run.error_message && (
+        <div className="rounded-md border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+          {run.error_message}
+        </div>
+      )}
+
+      {applying && run && (
+        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-4 space-y-3">
+          <div className="flex items-center gap-3 text-sm text-emerald-100">
+            <div className="h-4 w-4 shrink-0 rounded-full border-2 border-emerald-400/40 border-t-emerald-300 animate-spin" />
+            <span>{run.progress_message || 'Applying sync changes in background...'}</span>
+          </div>
+          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-900/70">
+            <div
+              className="h-full rounded-full bg-emerald-400 transition-all duration-500"
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+          <p className="text-xs text-emerald-200/80">
+            Running in the background — you can freely navigate away or close this tab and check progress in History.
+          </p>
         </div>
       )}
 
@@ -252,7 +269,7 @@ export default function SyncPreviewPage() {
         </div>
       )}
 
-      {items.length === 0 && !error && (
+      {items.length === 0 && !error && run?.status !== 'failed' && (
         <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-6 text-sm text-slate-400">
           Everything is already in sync (no changes needed).
         </div>

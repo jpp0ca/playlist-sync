@@ -89,11 +89,24 @@ export interface SyncRunItem {
   error_message?: string;
 }
 
+export type SyncRunStatus =
+  | 'preview_queued'
+  | 'preview_running'
+  | 'preview'
+  | 'apply_queued'
+  | 'applying'
+  | 'applied'
+  | 'failed';
+
 export interface SyncRun {
   id: string;
   user_id: string;
   link_id: string;
-  status: 'preview' | 'applied' | 'failed';
+  status: SyncRunStatus;
+  progress_current: number;
+  progress_total: number;
+  progress_message?: string;
+  error_message?: string;
   summary: SyncRunSummary;
   created_at: string;
   applied_at?: string;
