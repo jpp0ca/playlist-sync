@@ -968,6 +968,9 @@ const docTemplate = `{
         "playlist-sync_internal_models.PlaylistDetail": {
             "type": "object",
             "properties": {
+                "cover_url": {
+                    "type": "string"
+                },
                 "description": {
                     "type": "string"
                 },

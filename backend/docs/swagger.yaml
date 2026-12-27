@@ -89,6 +89,8 @@ definitions:
     type: object
   playlist-sync_internal_models.PlaylistDetail:
     properties:
+      cover_url:
+        type: string
       description:
         type: string
       id:

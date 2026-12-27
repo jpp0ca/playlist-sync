@@ -30,9 +30,10 @@ func TestSpotifyProviderItemsEndpointsAnd403Message(t *testing.T) {
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/playlists/pl_owned":
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"id":    "pl_owned",
-				"name":  "My Mix",
-				"owner": map[string]any{"id": "user1"},
+				"id":     "pl_owned",
+				"name":   "My Mix",
+				"owner":  map[string]any{"id": "user1"},
+				"images": []map[string]any{{"url": "https://img.example/cover.jpg"}},
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/playlists/pl_owned/items":
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -91,7 +92,7 @@ func TestSpotifyProviderItemsEndpointsAnd403Message(t *testing.T) {
 	}
 
 	detail, err := p.GetPlaylist(ctx, "pl_owned")
-	if err != nil || len(detail.Tracks) != 1 || detail.Tracks[0].ID != "tr1" {
+	if err != nil || len(detail.Tracks) != 1 || detail.Tracks[0].ID != "tr1" || detail.CoverURL != "https://img.example/cover.jpg" {
 		t.Fatalf("GetPlaylist owned unexpected: %+v err=%v", detail, err)
 	}
 

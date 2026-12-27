@@ -76,6 +76,9 @@ func TestHybridYTMusicProviderCRUDAndSidecarSearch(t *testing.T) {
 		case r.Method == http.MethodDelete && r.URL.Path == "/playlistItems":
 			deletedItemID = r.URL.Query().Get("id")
 			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && r.URL.Path == "/playlistImages":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"id":"img1"}`))
 		default:
 			t.Fatalf("unexpected youtube api request: %s %s", r.Method, r.URL.String())
 		}
@@ -100,6 +103,7 @@ func TestHybridYTMusicProviderCRUDAndSidecarSearch(t *testing.T) {
 
 	p := NewHybridYTMusicProvider(ytServer.Client(), sidecar.URL, "CH1")
 	p.ytAPIBase = ytServer.URL
+	p.ytUploadBase = ytServer.URL
 
 	ctx := context.Background()
 	lists, err := p.ListPlaylists(ctx)
@@ -128,5 +132,9 @@ func TestHybridYTMusicProviderCRUDAndSidecarSearch(t *testing.T) {
 	found, err := p.SearchTracks(ctx, "Song X", 5)
 	if err != nil || len(found) != 1 || found[0].ID != "vid_search" {
 		t.Fatalf("SearchTracks unexpected: %+v err=%v", found, err)
+	}
+
+	if err := p.UploadCover(ctx, "PL_NEW", []byte("fakejpeg"), "image/jpeg"); err != nil {
+		t.Fatalf("UploadCover failed: %v", err)
 	}
 }

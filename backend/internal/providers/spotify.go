@@ -3,6 +3,7 @@ package providers
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -35,6 +36,7 @@ func NewSpotifyOAuth(clientID, clientSecret, redirectURL string) *SpotifyOAuth {
 			spotifyauth.ScopePlaylistReadCollaborative,
 			spotifyauth.ScopePlaylistModifyPublic,
 			spotifyauth.ScopePlaylistModifyPrivate,
+			spotifyauth.ScopeImageUpload,
 		),
 	)
 	return &SpotifyOAuth{auth: auth}
@@ -169,7 +171,10 @@ func (p *SpotifyProvider) GetPlaylist(ctx context.Context, rawID string) (models
 		Description  string            `json:"description"`
 		Public       bool              `json:"public"`
 		ExternalURLs map[string]string `json:"external_urls"`
-		Owner        struct {
+		Images       []struct {
+			URL string `json:"url"`
+		} `json:"images"`
+		Owner struct {
 			ID string `json:"id"`
 		} `json:"owner"`
 	}
@@ -177,6 +182,10 @@ func (p *SpotifyProvider) GetPlaylist(ctx context.Context, rawID string) (models
 		return models.PlaylistDetail{}, fmt.Errorf("get spotify playlist %s: %w", playlistID, err)
 	}
 	isOwned := p.userID == "" || pl.Owner.ID == p.userID
+	coverURL := ""
+	if len(pl.Images) > 0 {
+		coverURL = pl.Images[0].URL
+	}
 
 	tracks := make([]models.Track, 0)
 	offset := 0
@@ -222,8 +231,35 @@ func (p *SpotifyProvider) GetPlaylist(ctx context.Context, rawID string) (models
 		IsPublic:    pl.Public,
 		IsOwned:     isOwned,
 		URL:         pl.ExternalURLs["spotify"],
+		CoverURL:    coverURL,
 		Tracks:      tracks,
 	}, nil
+}
+
+// UploadCover uploads a JPEG cover image (<=256KB) to a Spotify playlist.
+func (p *SpotifyProvider) UploadCover(ctx context.Context, playlistID string, imgBytes []byte, contentType string) error {
+	if !strings.HasPrefix(contentType, "image/jpeg") {
+		return fmt.Errorf("spotify playlist covers require image/jpeg, got %s", contentType)
+	}
+	if len(imgBytes) > 256*1024 {
+		return fmt.Errorf("spotify playlist cover exceeds 256KB limit (%d bytes)", len(imgBytes))
+	}
+	encoded := base64.StdEncoding.EncodeToString(imgBytes)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, p.apiBase+"/playlists/"+url.PathEscape(playlistID)+"/images", strings.NewReader(encoded))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "image/jpeg")
+	resp, err := p.httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("spotify cover upload returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	return nil
 }
 
 func (p *SpotifyProvider) CreatePlaylist(ctx context.Context, name, description string, public bool) (models.Playlist, error) {
