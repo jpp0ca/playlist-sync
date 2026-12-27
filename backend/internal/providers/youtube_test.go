@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"playlist-sync/internal/models"
@@ -92,6 +93,9 @@ func TestHybridYTMusicProviderCRUDAndSidecarSearch(t *testing.T) {
 		if r.Header.Get("X-YTMusic-Auth") != "" {
 			t.Fatalf("expected unauthenticated sidecar search")
 		}
+		if r.Header.Get("X-Internal-Key") != "sidecar-secret" {
+			t.Fatalf("expected X-Internal-Key header, got %q", r.Header.Get("X-Internal-Key"))
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"query": r.URL.Query().Get("q"),
 			"tracks": []map[string]any{
@@ -101,7 +105,7 @@ func TestHybridYTMusicProviderCRUDAndSidecarSearch(t *testing.T) {
 	}))
 	defer sidecar.Close()
 
-	p := NewHybridYTMusicProvider(ytServer.Client(), sidecar.URL, "CH1")
+	p := NewHybridYTMusicProvider(ytServer.Client(), sidecar.URL, "CH1").WithSidecarKey("sidecar-secret")
 	p.ytAPIBase = ytServer.URL
 	p.ytUploadBase = ytServer.URL
 
@@ -136,5 +140,76 @@ func TestHybridYTMusicProviderCRUDAndSidecarSearch(t *testing.T) {
 
 	if err := p.UploadCover(ctx, "PL_NEW", []byte("fakejpeg"), "image/jpeg"); err != nil {
 		t.Fatalf("UploadCover failed: %v", err)
+	}
+}
+
+func TestHybridYTMusicProviderUploadCoverUpdatesExisting(t *testing.T) {
+	var listedParent string
+	var updated bool
+
+	ytServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/playlistImages":
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":{"code":409,"message":"Playlist image type already exists.","errors":[{"reason":"imageTypeAlreadyExists"}]}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/playlistImages":
+			listedParent = r.URL.Query().Get("parent")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{"id": "IMG_HERO_1", "snippet": map[string]any{"type": "hero"}},
+				},
+			})
+		case r.Method == http.MethodPut && r.URL.Path == "/playlistImages":
+			if r.URL.Query().Get("part") != "" {
+				t.Fatalf("playlistImages.update must not include part query param, got %q", r.URL.RawQuery)
+			}
+			updated = true
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"id":"IMG_HERO_1"}`))
+		default:
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.String())
+		}
+	}))
+	defer ytServer.Close()
+
+	p := NewHybridYTMusicProvider(ytServer.Client(), "", "CH1")
+	p.ytAPIBase = ytServer.URL
+	p.ytUploadBase = ytServer.URL
+
+	if err := p.UploadCover(context.Background(), "PL_EXISTING", []byte("fakejpeg"), "image/jpeg"); err != nil {
+		t.Fatalf("UploadCover update failed: %v", err)
+	}
+	if listedParent != "PL_EXISTING" || !updated {
+		t.Fatalf("expected list+update flow, listedParent=%q updated=%v", listedParent, updated)
+	}
+}
+
+func TestHybridYTMusicProviderQuotaTrackingAndExceededError(t *testing.T) {
+	var used int
+	ytServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/playlistImages":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{{"id": "IMG_1", "snippet": map[string]any{"type": "hero"}}},
+			})
+		case r.Method == http.MethodPut && r.URL.Path == "/playlistImages":
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":{"code":403,"errors":[{"reason":"quotaExceeded"}]}}`))
+		default:
+			t.Fatalf("unexpected request (should not POST when image exists): %s %s", r.Method, r.URL.String())
+		}
+	}))
+	defer ytServer.Close()
+
+	p := NewHybridYTMusicProvider(ytServer.Client(), "", "CH1").WithQuotaTracker(func(u int) { used += u })
+	p.ytAPIBase = ytServer.URL
+	p.ytUploadBase = ytServer.URL
+
+	err := p.UploadCoverExisting(context.Background(), "PL_1", []byte("jpeg"), "image/jpeg")
+	if err == nil || !strings.Contains(err.Error(), "midnight Pacific Time") {
+		t.Fatalf("expected friendly quotaExceeded error, got: %v", err)
+	}
+	if used != YouTubeQuotaReadUnit+YouTubeQuotaWriteUnit {
+		t.Fatalf("expected %d quota units tracked, got %d", YouTubeQuotaReadUnit+YouTubeQuotaWriteUnit, used)
 	}
 }

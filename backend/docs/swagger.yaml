@@ -132,12 +132,47 @@ definitions:
         type: string
       spotify_playlist_id:
         type: string
+      synced_cover_url:
+        type: string
       updated_at:
         type: string
       user_id:
         type: string
       ytmusic_playlist_id:
         type: string
+    type: object
+  playlist-sync_internal_models.RepairStatus:
+    properties:
+      cover_error:
+        type: string
+      cover_skipped:
+        type: boolean
+      cover_updated:
+        type: boolean
+      error:
+        type: string
+      finished_at:
+        type: string
+      link_id:
+        type: string
+      message:
+        type: string
+      progress_current:
+        type: integer
+      progress_total:
+        type: integer
+      source_platform:
+        type: string
+      started_at:
+        type: string
+      status:
+        enum:
+        - running
+        - done
+        - failed
+        type: string
+      tracks_moved:
+        type: integer
     type: object
   playlist-sync_internal_models.SyncRun:
     properties:
@@ -248,6 +283,19 @@ definitions:
       name:
         type: string
     type: object
+  playlist-sync_internal_models.YouTubeQuotaStatus:
+    properties:
+      daily_limit:
+        type: integer
+      day:
+        type: string
+      remaining:
+        type: integer
+      resets_at:
+        type: string
+      units_used:
+        type: integer
+    type: object
 info:
   contact: {}
   description: REST API for synchronizing playlists between Spotify and YouTube Music
@@ -267,10 +315,16 @@ paths:
             additionalProperties:
               type: string
             type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      security:
+      - ApiKeyAuth: []
       summary: Disconnect Spotify account
       tags:
       - auth
@@ -325,10 +379,16 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      security:
+      - ApiKeyAuth: []
       summary: Start Spotify OAuth2 Authorization Code login
       tags:
       - auth
@@ -345,10 +405,16 @@ paths:
             items:
               $ref: '#/definitions/playlist-sync_internal_models.CredentialStatus'
             type: array
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      security:
+      - ApiKeyAuth: []
       summary: Get platform connection statuses
       tags:
       - auth
@@ -403,10 +469,16 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      security:
+      - ApiKeyAuth: []
       summary: Start Google / YouTube Music OAuth2 login
       tags:
       - auth
@@ -423,10 +495,16 @@ paths:
             additionalProperties:
               type: string
             type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      security:
+      - ApiKeyAuth: []
       summary: Disconnect YouTube Music account
       tags:
       - auth
@@ -442,10 +520,16 @@ paths:
             items:
               $ref: '#/definitions/playlist-sync_internal_models.PlaylistLink'
             type: array
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      security:
+      - ApiKeyAuth: []
       summary: List playlist links
       tags:
       - links
@@ -472,10 +556,16 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
         "502":
           description: Bad Gateway
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      security:
+      - ApiKeyAuth: []
       summary: Link an owned playlist pair
       tags:
       - links
@@ -498,10 +588,16 @@ paths:
             additionalProperties:
               type: string
             type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
         "404":
           description: Not Found
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      security:
+      - ApiKeyAuth: []
       summary: Delete a playlist link
       tags:
       - links
@@ -520,10 +616,16 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.PlaylistLink'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
         "404":
           description: Not Found
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      security:
+      - ApiKeyAuth: []
       summary: Get a playlist link
       tags:
       - links
@@ -555,11 +657,111 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
         "404":
           description: Not Found
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      security:
+      - ApiKeyAuth: []
       summary: Update playlist link settings
+      tags:
+      - links
+  /api/links/{id}/repair:
+    get:
+      description: Returns progress and result of the latest order/cover repair for
+        a link
+      parameters:
+      - description: Link ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.RepairStatus'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      security:
+      - ApiKeyAuth: []
+      summary: Get repair job status
+      tags:
+      - links
+    post:
+      description: Enqueues a background job that copies the source playlist cover
+        to the target and/or reorders target tracks to match the source order. Defaults
+        to both order=true and cover=true. Unchanged covers are skipped unless force=true.
+        The source is fixed for one-way links and public mirrors; for two-way links
+        pass source (default spotify). Poll GET /api/links/{id}/repair for progress.
+      parameters:
+      - description: Link ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Source of truth for two-way links
+        enum:
+        - spotify
+        - ytmusic
+        in: query
+        name: source
+        type: string
+      - description: Reorder target tracks to match source (default true)
+        in: query
+        name: order
+        type: boolean
+      - description: Re-copy source cover to target (default true)
+        in: query
+        name: cover
+        type: boolean
+      - description: Re-upload cover even if the source cover URL matches last synced
+          cover
+        in: query
+        name: force
+        type: boolean
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.RepairStatus'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      security:
+      - ApiKeyAuth: []
+      summary: Queue a repair of playlist order and/or cover
       tags:
       - links
   /api/links/{id}/sync/preview:
@@ -591,6 +793,8 @@ paths:
           description: Bad Gateway
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      security:
+      - ApiKeyAuth: []
       summary: Queue an async sync diff preview
       tags:
       - sync
@@ -626,6 +830,8 @@ paths:
           description: Bad Gateway
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      security:
+      - ApiKeyAuth: []
       summary: Mirror a public playlist to the other platform
       tags:
       - links
@@ -659,6 +865,8 @@ paths:
           description: Bad Gateway
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      security:
+      - ApiKeyAuth: []
       summary: List playlists for a platform
       tags:
       - playlists
@@ -696,9 +904,35 @@ paths:
           description: Bad Gateway
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      security:
+      - ApiKeyAuth: []
       summary: Get playlist details and tracks
       tags:
       - playlists
+  /api/quota/youtube:
+    get:
+      description: Returns estimated quota units consumed today (Pacific Time), daily
+        limit, remaining units, and next reset time
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.YouTubeQuotaStatus'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      security:
+      - ApiKeyAuth: []
+      summary: Get estimated daily YouTube Data API quota usage
+      tags:
+      - quota
   /api/sync-runs:
     get:
       description: Lists recent sync runs (including queued and running background
@@ -717,10 +951,16 @@ paths:
             items:
               $ref: '#/definitions/playlist-sync_internal_models.SyncRun'
             type: array
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      security:
+      - ApiKeyAuth: []
       summary: List sync run history
       tags:
       - sync
@@ -741,10 +981,16 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.SyncRun'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
         "404":
           description: Not Found
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      security:
+      - ApiKeyAuth: []
       summary: Get a sync run with progress and items
       tags:
       - sync
@@ -777,6 +1023,10 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
         "404":
           description: Not Found
           schema:
@@ -789,6 +1039,8 @@ paths:
           description: Bad Gateway
           schema:
             $ref: '#/definitions/playlist-sync_internal_models.ErrorResponse'
+      security:
+      - ApiKeyAuth: []
       summary: Queue an async sync apply job
       tags:
       - sync
@@ -807,4 +1059,11 @@ paths:
       summary: Health check
       tags:
       - health
+securityDefinitions:
+  ApiKeyAuth:
+    description: Optional owner API key required on /api/* endpoints (except OAuth
+      callbacks) when APP_API_KEY is configured.
+    in: header
+    name: X-API-Key
+    type: apiKey
 swagger: "2.0"

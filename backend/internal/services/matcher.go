@@ -74,7 +74,7 @@ func CanonicalKey(t models.Track) string {
 func BuildSearchQuery(t models.Track) string {
 	title := CleanTitleForSearch(t.Title)
 	artist := strings.TrimSpace(PrimaryArtist(t))
-	if artist == "" {
+	if artist == "" || IsPlaceholderArtist(t.Artists) {
 		return title
 	}
 	return fmt.Sprintf("%s %s", title, artist)
@@ -83,7 +83,7 @@ func BuildSearchQuery(t models.Track) string {
 func BuildFallbackSearchQuery(t models.Track) string {
 	title := CleanTitleForSearch(t.Title)
 	artist := strings.TrimSpace(PrimaryArtist(t))
-	if artist == "" {
+	if artist == "" || IsPlaceholderArtist(t.Artists) {
 		return title
 	}
 	return fmt.Sprintf("%s - %s", artist, title)

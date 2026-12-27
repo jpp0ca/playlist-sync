@@ -17,6 +17,11 @@ const docTemplate = `{
     "paths": {
         "/api/auth/spotify": {
             "delete": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
                 "description": "Removes stored Spotify credentials for the current user",
                 "produces": [
                     "application/json"
@@ -33,6 +38,12 @@ const docTemplate = `{
                             "additionalProperties": {
                                 "type": "string"
                             }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/playlist-sync_internal_models.ErrorResponse"
                         }
                     },
                     "500": {
@@ -88,6 +99,11 @@ const docTemplate = `{
         },
         "/api/auth/spotify/login": {
             "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
                 "description": "Redirects the browser to Spotify authorization screen or returns auth_url when format=json",
                 "produces": [
                     "application/json"
@@ -120,6 +136,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/playlist-sync_internal_models.ErrorResponse"
                         }
                     },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/playlist-sync_internal_models.ErrorResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -131,6 +153,11 @@ const docTemplate = `{
         },
         "/api/auth/status": {
             "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
                 "description": "Returns connection metadata for Spotify and YouTube Music without exposing credentials",
                 "produces": [
                     "application/json"
@@ -147,6 +174,12 @@ const docTemplate = `{
                             "items": {
                                 "$ref": "#/definitions/playlist-sync_internal_models.CredentialStatus"
                             }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/playlist-sync_internal_models.ErrorResponse"
                         }
                     },
                     "500": {
@@ -202,6 +235,11 @@ const docTemplate = `{
         },
         "/api/auth/youtube/login": {
             "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
                 "description": "Redirects the browser to Google consent screen or returns auth_url when format=json",
                 "produces": [
                     "application/json"
@@ -234,6 +272,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/playlist-sync_internal_models.ErrorResponse"
                         }
                     },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/playlist-sync_internal_models.ErrorResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -245,6 +289,11 @@ const docTemplate = `{
         },
         "/api/auth/ytmusic": {
             "delete": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
                 "description": "Removes stored Google / YouTube Music credentials for the current user",
                 "produces": [
                     "application/json"
@@ -263,6 +312,12 @@ const docTemplate = `{
                             }
                         }
                     },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/playlist-sync_internal_models.ErrorResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -274,6 +329,11 @@ const docTemplate = `{
         },
         "/api/links": {
             "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
                 "description": "Returns all linked playlist pairs and public mirrors",
                 "produces": [
                     "application/json"
@@ -292,6 +352,12 @@ const docTemplate = `{
                             }
                         }
                     },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/playlist-sync_internal_models.ErrorResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -301,6 +367,11 @@ const docTemplate = `{
                 }
             },
             "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
                 "description": "Links an existing Spotify and YouTube Music playlist, optionally creating the counterpart playlist",
                 "consumes": [
                     "application/json"
@@ -336,6 +407,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/playlist-sync_internal_models.ErrorResponse"
                         }
                     },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/playlist-sync_internal_models.ErrorResponse"
+                        }
+                    },
                     "502": {
                         "description": "Bad Gateway",
                         "schema": {
@@ -347,6 +424,11 @@ const docTemplate = `{
         },
         "/api/links/mirror": {
             "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
                 "description": "Creates a one-way public mirror link; the owned target playlist is created only when Apply Sync is confirmed",
                 "consumes": [
                     "application/json"
@@ -399,6 +481,11 @@ const docTemplate = `{
         },
         "/api/links/{id}": {
             "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
                 "description": "Returns a single playlist link by ID",
                 "produces": [
                     "application/json"
@@ -423,6 +510,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/playlist-sync_internal_models.PlaylistLink"
                         }
                     },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/playlist-sync_internal_models.ErrorResponse"
+                        }
+                    },
                     "404": {
                         "description": "Not Found",
                         "schema": {
@@ -432,6 +525,11 @@ const docTemplate = `{
                 }
             },
             "delete": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
                 "description": "Removes a playlist link and its sync history without deleting the underlying playlists",
                 "produces": [
                     "application/json"
@@ -459,6 +557,12 @@ const docTemplate = `{
                             }
                         }
                     },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/playlist-sync_internal_models.ErrorResponse"
+                        }
+                    },
                     "404": {
                         "description": "Not Found",
                         "schema": {
@@ -468,6 +572,11 @@ const docTemplate = `{
                 }
             },
             "patch": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
                 "description": "Updates name, direction, deletion_mode, or keep_updating (for public mirrors)",
                 "consumes": [
                     "application/json"
@@ -510,6 +619,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/playlist-sync_internal_models.ErrorResponse"
                         }
                     },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/playlist-sync_internal_models.ErrorResponse"
+                        }
+                    },
                     "404": {
                         "description": "Not Found",
                         "schema": {
@@ -519,8 +634,149 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/links/{id}/repair": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Returns progress and result of the latest order/cover repair for a link",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "links"
+                ],
+                "summary": "Get repair job status",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Link ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/playlist-sync_internal_models.RepairStatus"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/playlist-sync_internal_models.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/playlist-sync_internal_models.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Enqueues a background job that copies the source playlist cover to the target and/or reorders target tracks to match the source order. Defaults to both order=true and cover=true. Unchanged covers are skipped unless force=true. The source is fixed for one-way links and public mirrors; for two-way links pass source (default spotify). Poll GET /api/links/{id}/repair for progress.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "links"
+                ],
+                "summary": "Queue a repair of playlist order and/or cover",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Link ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "spotify",
+                            "ytmusic"
+                        ],
+                        "type": "string",
+                        "description": "Source of truth for two-way links",
+                        "name": "source",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Reorder target tracks to match source (default true)",
+                        "name": "order",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Re-copy source cover to target (default true)",
+                        "name": "cover",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Re-upload cover even if the source cover URL matches last synced cover",
+                        "name": "force",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/playlist-sync_internal_models.RepairStatus"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/playlist-sync_internal_models.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/playlist-sync_internal_models.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/playlist-sync_internal_models.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/playlist-sync_internal_models.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/playlist-sync_internal_models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/links/{id}/sync/preview": {
             "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
                 "description": "Enqueues a background job that computes snapshot diff and matches tracks; poll GET /api/sync-runs/{runId} for progress and results",
                 "produces": [
                     "application/json"
@@ -568,6 +824,11 @@ const docTemplate = `{
         },
         "/api/playlists/{platform}": {
             "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
                 "description": "Lists playlists from the connected Spotify or YouTube Music account",
                 "produces": [
                     "application/json"
@@ -618,6 +879,11 @@ const docTemplate = `{
         },
         "/api/playlists/{platform}/{playlistId}": {
             "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
                 "description": "Fetches metadata and track list for an owned or public playlist on Spotify or YouTube Music",
                 "produces": [
                     "application/json"
@@ -670,8 +936,50 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/quota/youtube": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Returns estimated quota units consumed today (Pacific Time), daily limit, remaining units, and next reset time",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "quota"
+                ],
+                "summary": "Get estimated daily YouTube Data API quota usage",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/playlist-sync_internal_models.YouTubeQuotaStatus"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/playlist-sync_internal_models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/playlist-sync_internal_models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/sync-runs": {
             "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
                 "description": "Lists recent sync runs (including queued and running background jobs), optionally filtered by link_id",
                 "produces": [
                     "application/json"
@@ -698,6 +1006,12 @@ const docTemplate = `{
                             }
                         }
                     },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/playlist-sync_internal_models.ErrorResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -709,6 +1023,11 @@ const docTemplate = `{
         },
         "/api/sync-runs/{runId}": {
             "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
                 "description": "Returns a sync run, live progress fields, and all planned or applied track items in original playlist order",
                 "produces": [
                     "application/json"
@@ -733,6 +1052,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/playlist-sync_internal_models.SyncRun"
                         }
                     },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/playlist-sync_internal_models.ErrorResponse"
+                        }
+                    },
                     "404": {
                         "description": "Not Found",
                         "schema": {
@@ -744,6 +1069,11 @@ const docTemplate = `{
         },
         "/api/sync-runs/{runId}/apply": {
             "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
                 "description": "Saves manual resolutions and enqueues a background job to apply approved changes; poll GET /api/sync-runs/{runId} for progress",
                 "consumes": [
                     "application/json"
@@ -782,6 +1112,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/playlist-sync_internal_models.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
                         "schema": {
                             "$ref": "#/definitions/playlist-sync_internal_models.ErrorResponse"
                         }
@@ -1033,6 +1369,9 @@ const docTemplate = `{
                 "spotify_playlist_id": {
                     "type": "string"
                 },
+                "synced_cover_url": {
+                    "type": "string"
+                },
                 "updated_at": {
                     "type": "string"
                 },
@@ -1041,6 +1380,55 @@ const docTemplate = `{
                 },
                 "ytmusic_playlist_id": {
                     "type": "string"
+                }
+            }
+        },
+        "playlist-sync_internal_models.RepairStatus": {
+            "type": "object",
+            "properties": {
+                "cover_error": {
+                    "type": "string"
+                },
+                "cover_skipped": {
+                    "type": "boolean"
+                },
+                "cover_updated": {
+                    "type": "boolean"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "finished_at": {
+                    "type": "string"
+                },
+                "link_id": {
+                    "type": "string"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "progress_current": {
+                    "type": "integer"
+                },
+                "progress_total": {
+                    "type": "integer"
+                },
+                "source_platform": {
+                    "type": "string"
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "running",
+                        "done",
+                        "failed"
+                    ]
+                },
+                "tracks_moved": {
+                    "type": "integer"
                 }
             }
         },
@@ -1209,6 +1597,34 @@ const docTemplate = `{
                     "type": "string"
                 }
             }
+        },
+        "playlist-sync_internal_models.YouTubeQuotaStatus": {
+            "type": "object",
+            "properties": {
+                "daily_limit": {
+                    "type": "integer"
+                },
+                "day": {
+                    "type": "string"
+                },
+                "remaining": {
+                    "type": "integer"
+                },
+                "resets_at": {
+                    "type": "string"
+                },
+                "units_used": {
+                    "type": "integer"
+                }
+            }
+        }
+    },
+    "securityDefinitions": {
+        "ApiKeyAuth": {
+            "description": "Optional owner API key required on /api/* endpoints (except OAuth callbacks) when APP_API_KEY is configured.",
+            "type": "apiKey",
+            "name": "X-API-Key",
+            "in": "header"
         }
     }
 }`

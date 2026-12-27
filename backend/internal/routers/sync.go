@@ -15,6 +15,7 @@ import (
 // @Summary      Queue an async sync diff preview
 // @Description  Enqueues a background job that computes snapshot diff and matches tracks; poll GET /api/sync-runs/{runId} for progress and results
 // @Tags         sync
+// @Security     ApiKeyAuth
 // @Produce      json
 // @Param        id   path      string  true  "Link ID"
 // @Success      202  {object}  models.SyncRun
@@ -43,12 +44,14 @@ func (s *Server) PreviewSync(c *gin.Context) {
 // @Summary      Queue an async sync apply job
 // @Description  Saves manual resolutions and enqueues a background job to apply approved changes; poll GET /api/sync-runs/{runId} for progress
 // @Tags         sync
+// @Security     ApiKeyAuth
 // @Accept       json
 // @Produce      json
 // @Param        runId  path      string                   true  "Sync Run ID"
 // @Param        body   body      models.ApplySyncRequest  true  "Manual resolutions for conflicts and unmatched tracks"
 // @Success      202    {object}  models.SyncRun
 // @Failure      400    {object}  models.ErrorResponse
+// @Failure      401    {object}  models.ErrorResponse
 // @Failure      404    {object}  models.ErrorResponse
 // @Failure      409    {object}  models.ErrorResponse
 // @Failure      502    {object}  models.ErrorResponse
@@ -81,9 +84,11 @@ func (s *Server) ApplySync(c *gin.Context) {
 // @Summary      List sync run history
 // @Description  Lists recent sync runs (including queued and running background jobs), optionally filtered by link_id
 // @Tags         sync
+// @Security     ApiKeyAuth
 // @Produce      json
 // @Param        link_id  query     string  false  "Filter by link ID"
 // @Success      200      {array}   models.SyncRun
+// @Failure      401      {object}  models.ErrorResponse
 // @Failure      500      {object}  models.ErrorResponse
 // @Router       /api/sync-runs [get]
 func (s *Server) ListSyncRuns(c *gin.Context) {
@@ -99,9 +104,11 @@ func (s *Server) ListSyncRuns(c *gin.Context) {
 // @Summary      Get a sync run with progress and items
 // @Description  Returns a sync run, live progress fields, and all planned or applied track items in original playlist order
 // @Tags         sync
+// @Security     ApiKeyAuth
 // @Produce      json
 // @Param        runId  path      string  true  "Sync Run ID"
 // @Success      200    {object}  models.SyncRun
+// @Failure      401    {object}  models.ErrorResponse
 // @Failure      404    {object}  models.ErrorResponse
 // @Router       /api/sync-runs/{runId} [get]
 func (s *Server) GetSyncRun(c *gin.Context) {

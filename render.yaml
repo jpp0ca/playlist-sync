@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: playlist-sync-backend
+    runtime: docker
+    plan: free
+    rootDir: backend
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: DATABASE_URL
+        sync: false
+      - key: APP_ENCRYPTION_KEY
+        sync: false
+      - key: APP_API_KEY
+        sync: false
+      - key: YTMUSIC_SERVICE_URL
+        sync: false
+      - key: YTMUSIC_INTERNAL_KEY
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: SPOTIFY_ID
+        sync: false
+      - key: SPOTIFY_SECRET
+        sync: false
+      - key: SPOTIFY_REDIRECT_URL
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_REDIRECT_URL
+        sync: false

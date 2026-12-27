@@ -53,3 +53,26 @@ def test_public_playlist_and_song_search():
     assert search.status_code == 200
     assert search.json()["tracks"][0]["id"] == "vid_match"
     assert search.json()["tracks"][0]["duration_ms"] == 215000
+
+
+def test_internal_key_optional_guard():
+    open_client = TestClient(create_app(FakeYTMusic, internal_key=""))
+    assert open_client.get("/playlists/PL123").status_code == 200
+
+    locked_client = TestClient(create_app(FakeYTMusic, internal_key="secret-123"))
+    assert locked_client.get("/health").status_code == 200
+    assert locked_client.get("/playlists/PL123").status_code == 401
+    assert locked_client.get("/search/songs", params={"q": "Test"}).status_code == 401
+    assert (
+        locked_client.get("/playlists/PL123", headers={"X-Internal-Key": "wrong"}).status_code == 401
+    )
+    assert (
+        locked_client.get("/playlists/PL123", headers={"X-Internal-Key": "secret-123"}).status_code
+        == 200
+    )
+    assert (
+        locked_client.get(
+            "/search/songs", params={"q": "Test"}, headers={"X-Internal-Key": "secret-123"}
+        ).status_code
+        == 200
+    )

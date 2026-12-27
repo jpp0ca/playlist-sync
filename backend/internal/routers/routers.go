@@ -2,6 +2,7 @@ package routers
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"net/http"
 	"sync"
@@ -73,10 +74,14 @@ func (s *Server) currentUserID() string {
 	return models.DefaultUserID
 }
 
-// @title           Playlist Sync API
-// @version         1.0
-// @description     REST API for synchronizing playlists between Spotify and YouTube Music (Google OAuth2 + YouTube Data API v3 + unauthenticated ytmusicapi song search).
-// @BasePath        /
+// @title                        Playlist Sync API
+// @version                      1.0
+// @description                  REST API for synchronizing playlists between Spotify and YouTube Music (Google OAuth2 + YouTube Data API v3 + unauthenticated ytmusicapi song search).
+// @BasePath                     /
+// @securityDefinitions.apikey   ApiKeyAuth
+// @in                           header
+// @name                         X-API-Key
+// @description                  Optional owner API key required on /api/* endpoints (except OAuth callbacks) when APP_API_KEY is configured.
 func (s *Server) SetupRouter() *gin.Engine {
 	r := gin.Default()
 	r.Use(s.corsMiddleware())
@@ -84,6 +89,7 @@ func (s *Server) SetupRouter() *gin.Engine {
 	r.GET("/health", s.Health)
 
 	api := r.Group("/api")
+	api.Use(s.ownerAuthMiddleware())
 	{
 		auth := api.Group("/auth")
 		{
@@ -108,15 +114,39 @@ func (s *Server) SetupRouter() *gin.Engine {
 			links.PATCH("/:id", s.UpdateLink)
 			links.DELETE("/:id", s.DeleteLink)
 			links.POST("/:id/sync/preview", s.PreviewSync)
+			links.POST("/:id/repair", s.StartRepair)
+			links.GET("/:id/repair", s.GetRepair)
 		}
 
 		api.GET("/sync-runs", s.ListSyncRuns)
 		api.GET("/sync-runs/:runId", s.GetSyncRun)
 		api.POST("/sync-runs/:runId/apply", s.ApplySync)
+		api.GET("/quota/youtube", s.GetYouTubeQuota)
 	}
 
 	r.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
 	return r
+}
+
+func (s *Server) ownerAuthMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if s.cfg.AppAPIKey == "" {
+			c.Next()
+			return
+		}
+		switch c.FullPath() {
+		case "/api/auth/spotify/callback", "/api/auth/youtube/callback":
+			c.Next()
+			return
+		}
+		provided := c.GetHeader("X-API-Key")
+		if len(provided) != len(s.cfg.AppAPIKey) ||
+			subtle.ConstantTimeCompare([]byte(provided), []byte(s.cfg.AppAPIKey)) != 1 {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, models.ErrorResponse{Error: "unauthorized"})
+			return
+		}
+		c.Next()
+	}
 }
 
 func (s *Server) corsMiddleware() gin.HandlerFunc {
@@ -127,7 +157,7 @@ func (s *Server) corsMiddleware() gin.HandlerFunc {
 		}
 		c.Header("Access-Control-Allow-Origin", origin)
 		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-		c.Header("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization")
+		c.Header("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization, X-API-Key")
 		c.Header("Access-Control-Allow-Credentials", "true")
 		if c.Request.Method == http.MethodOptions {
 			c.AbortWithStatus(http.StatusNoContent)

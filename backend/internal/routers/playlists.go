@@ -14,6 +14,7 @@ import (
 // @Summary      List playlists for a platform
 // @Description  Lists playlists from the connected Spotify or YouTube Music account
 // @Tags         playlists
+// @Security     ApiKeyAuth
 // @Produce      json
 // @Param        platform  path      string  true  "Platform (spotify or ytmusic)"
 // @Success      200       {array}   models.Playlist
@@ -65,6 +66,7 @@ func (s *Server) ListPlaylists(c *gin.Context) {
 // @Summary      Get playlist details and tracks
 // @Description  Fetches metadata and track list for an owned or public playlist on Spotify or YouTube Music
 // @Tags         playlists
+// @Security     ApiKeyAuth
 // @Produce      json
 // @Param        platform    path      string  true  "Platform (spotify or ytmusic)"
 // @Param        playlistId  path      string  true  "Playlist ID or URL"

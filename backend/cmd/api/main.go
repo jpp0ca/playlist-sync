@@ -45,6 +45,7 @@ func main() {
 	spotifyOAuth := providers.NewSpotifyOAuth(cfg.SpotifyID, cfg.SpotifySecret, cfg.SpotifyRedirectURL)
 	youtubeOAuth := providers.NewYouTubeOAuth(cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURL)
 	syncService := services.NewSyncService(store, spotifyOAuth, youtubeOAuth, cfg.YTMusicServiceURL)
+	syncService.SetYTMusicInternalKey(cfg.YTMusicInternalKey)
 	server := routers.NewServer(cfg, store, spotifyOAuth, youtubeOAuth, syncService)
 
 	log.Printf("starting playlist-sync API on :%s", cfg.Port)

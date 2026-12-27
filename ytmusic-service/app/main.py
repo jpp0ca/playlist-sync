@@ -1,4 +1,9 @@
-from fastapi import FastAPI, HTTPException, Query
+import hmac
+import os
+from typing import Optional
+
+from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.security import APIKeyHeader
 
 from app.models import HealthResponse, PlaylistDetail, SearchSongsResponse
 from app.service import (
@@ -9,7 +14,19 @@ from app.service import (
 )
 
 
-def create_app(client_factory: ClientFactory = default_client_factory) -> FastAPI:
+def create_app(
+    client_factory: ClientFactory = default_client_factory,
+    internal_key: Optional[str] = None,
+) -> FastAPI:
+    expected_key = os.getenv("YTMUSIC_INTERNAL_KEY", "") if internal_key is None else internal_key
+    internal_key_header = APIKeyHeader(name="X-Internal-Key", auto_error=False)
+
+    def require_internal_key(provided: Optional[str] = Depends(internal_key_header)) -> None:
+        if not expected_key:
+            return
+        if not provided or not hmac.compare_digest(provided, expected_key):
+            raise HTTPException(status_code=401, detail="Unauthorized")
+
     app = FastAPI(
         title="YT Music Search Sidecar API",
         version="2.0.0",
@@ -25,6 +42,7 @@ def create_app(client_factory: ClientFactory = default_client_factory) -> FastAP
         response_model=PlaylistDetail,
         tags=["playlists"],
         summary="Get a public YouTube Music playlist and its tracks",
+        dependencies=[Depends(require_internal_key)],
     )
     def get_playlist(playlist_id: str) -> PlaylistDetail:
         try:
@@ -41,6 +59,7 @@ def create_app(client_factory: ClientFactory = default_client_factory) -> FastAP
         response_model=SearchSongsResponse,
         tags=["search"],
         summary="Search YouTube Music songs (or fallback videos) with structured metadata (unauthenticated)",
+        dependencies=[Depends(require_internal_key)],
     )
     def search_songs(
         q: str = Query(..., min_length=1),
