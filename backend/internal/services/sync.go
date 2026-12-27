@@ -130,6 +130,15 @@ func (s *SyncService) PreviewSync(ctx context.Context, userID, linkID string) (m
 		ytToSP[m.YTMusicVideoID] = m.SpotifyTrackID
 	}
 
+	spExistingIDs := make(map[string]bool, len(spTracks))
+	for _, t := range spTracks {
+		spExistingIDs[t.ID] = true
+	}
+	ytExistingIDs := make(map[string]bool, len(ytTracks))
+	for _, t := range ytTracks {
+		ytExistingIDs[t.ID] = true
+	}
+
 	diff := ComputeDiff(link, spTracks, ytTracks, snapshot, mappings)
 	items := make([]models.SyncRunItem, 0, len(diff.Ops))
 	var summary models.SyncRunSummary
@@ -155,14 +164,18 @@ func (s *SyncService) PreviewSync(ctx context.Context, userID, linkID string) (m
 			item.Resolution = models.ResolutionAuto
 			summary.RemovedFromYTMusic++
 		case models.ActionAddToYTMusic:
-			s.resolveAddMatch(ctx, yt, op.SourceTrack, spToYT[op.SourceTrack.ID], &item)
+			if s.resolveAddMatch(ctx, yt, op.SourceTrack, spToYT[op.SourceTrack.ID], ytExistingIDs, &item) {
+				continue
+			}
 			if item.Resolution == models.ResolutionAuto {
 				summary.AddedToYTMusic++
 			} else {
 				summary.Unmatched++
 			}
 		case models.ActionAddToSpotify:
-			s.resolveAddMatch(ctx, sp, op.SourceTrack, ytToSP[op.SourceTrack.ID], &item)
+			if s.resolveAddMatch(ctx, sp, op.SourceTrack, ytToSP[op.SourceTrack.ID], spExistingIDs, &item) {
+				continue
+			}
 			if item.Resolution == models.ResolutionAuto {
 				summary.AddedToSpotify++
 			} else {
@@ -175,17 +188,21 @@ func (s *SyncService) PreviewSync(ctx context.Context, userID, linkID string) (m
 	return s.store.CreateSyncRun(ctx, userID, link.ID, "preview", summary, items)
 }
 
-func (s *SyncService) resolveAddMatch(ctx context.Context, target providers.MusicProvider, src models.Track, cachedTargetID string, item *models.SyncRunItem) {
+// resolveAddMatch returns true when the resolved target track already exists in targetExistingIDs (skip duplicate).
+func (s *SyncService) resolveAddMatch(ctx context.Context, target providers.MusicProvider, src models.Track, cachedTargetID string, targetExistingIDs map[string]bool, item *models.SyncRunItem) bool {
 	query := BuildSearchQuery(src)
 	candidates, err := target.SearchTracks(ctx, query, 20)
 	if err != nil {
 		item.ErrorMessage = err.Error()
 		item.Action = models.ActionUnmatched
 		item.Resolution = models.ResolutionPending
-		return
+		return false
 	}
 
 	if cachedTargetID != "" {
+		if targetExistingIDs[cachedTargetID] {
+			return true
+		}
 		for i := range candidates {
 			if candidates[i].ID == cachedTargetID {
 				match := candidates[i]
@@ -194,7 +211,7 @@ func (s *SyncService) resolveAddMatch(ctx context.Context, target providers.Musi
 				item.Confidence = 1.0
 				item.Candidates = limitCandidates(candidates, 5)
 				item.Resolution = models.ResolutionAuto
-				return
+				return false
 			}
 		}
 		match := models.Track{ID: cachedTargetID, Title: src.Title, Artists: src.Artists, DurationMS: src.DurationMS}
@@ -203,7 +220,7 @@ func (s *SyncService) resolveAddMatch(ctx context.Context, target providers.Musi
 		item.Confidence = 1.0
 		item.Candidates = limitCandidates(candidates, 5)
 		item.Resolution = models.ResolutionAuto
-		return
+		return false
 	}
 
 	best, confidence, ranked := RankCandidates(src, candidates)
@@ -224,14 +241,18 @@ func (s *SyncService) resolveAddMatch(ctx context.Context, target providers.Musi
 	item.Candidates = limitCandidates(ranked, 5)
 	item.Confidence = confidence
 	if best != nil && confidence >= AutoMatchThreshold {
+		if targetExistingIDs[best.ID] {
+			return true
+		}
 		item.MatchedTrack = best
 		item.SelectedTargetID = best.ID
 		item.Resolution = models.ResolutionAuto
-		return
+		return false
 	}
 	item.MatchedTrack = best
 	item.Action = models.ActionUnmatched
 	item.Resolution = models.ResolutionPending
+	return false
 }
 
 func limitCandidates(tracks []models.Track, n int) []models.Track {
