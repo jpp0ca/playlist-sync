@@ -104,6 +104,7 @@ type PlaylistLink struct {
 	IsPublicMirror    bool       `json:"is_public_mirror"`
 	SourcePlatform    *string    `json:"source_platform,omitempty"`
 	KeepUpdating      bool       `json:"keep_updating"`
+	SyncedCoverURL    string     `json:"synced_cover_url,omitempty"`
 	LastSyncedAt      *time.Time `json:"last_synced_at,omitempty"`
 	CreatedAt         time.Time  `json:"created_at"`
 	UpdatedAt         time.Time  `json:"updated_at"`
@@ -130,14 +131,14 @@ type SnapshotEntry struct {
 }
 
 type SyncRunSummary struct {
-	AddedToSpotify      int `json:"added_to_spotify"`
-	RemovedFromSpotify  int `json:"removed_from_spotify"`
-	AddedToYTMusic      int `json:"added_to_ytmusic"`
-	RemovedFromYTMusic  int `json:"removed_from_ytmusic"`
-	Conflicts           int `json:"conflicts"`
-	Unmatched           int `json:"unmatched"`
-	Skipped             int `json:"skipped"`
-	Failed              int `json:"failed"`
+	AddedToSpotify     int `json:"added_to_spotify"`
+	RemovedFromSpotify int `json:"removed_from_spotify"`
+	AddedToYTMusic     int `json:"added_to_ytmusic"`
+	RemovedFromYTMusic int `json:"removed_from_ytmusic"`
+	Conflicts          int `json:"conflicts"`
+	Unmatched          int `json:"unmatched"`
+	Skipped            int `json:"skipped"`
+	Failed             int `json:"failed"`
 }
 
 const (
@@ -182,13 +183,46 @@ type SyncRunItem struct {
 
 // Request DTOs
 
+const (
+	RepairStatusRunning = "running"
+	RepairStatusDone    = "done"
+	RepairStatusFailed  = "failed"
+)
+
+// RepairStatus reports progress of a background job that re-copies the cover and
+// reorders the target playlist to match the source playlist of a link.
+type RepairStatus struct {
+	LinkID          string     `json:"link_id"`
+	SourcePlatform  string     `json:"source_platform"`
+	Status          string     `json:"status" enums:"running,done,failed"`
+	ProgressCurrent int        `json:"progress_current"`
+	ProgressTotal   int        `json:"progress_total"`
+	Message         string     `json:"message,omitempty"`
+	Error           string     `json:"error,omitempty"`
+	CoverUpdated    bool       `json:"cover_updated"`
+	CoverError      string     `json:"cover_error,omitempty"`
+	TracksMoved     int        `json:"tracks_moved"`
+	CoverSkipped    bool       `json:"cover_skipped"`
+	StartedAt       time.Time  `json:"started_at"`
+	FinishedAt      *time.Time `json:"finished_at,omitempty"`
+}
+
+// YouTubeQuotaStatus reports estimated YouTube Data API v3 units consumed today (Pacific Time).
+type YouTubeQuotaStatus struct {
+	Day        string    `json:"day"`
+	UnitsUsed  int       `json:"units_used"`
+	DailyLimit int       `json:"daily_limit"`
+	Remaining  int       `json:"remaining"`
+	ResetsAt   time.Time `json:"resets_at"`
+}
+
 type CreateLinkRequest struct {
-	Name               string `json:"name"`
-	SpotifyPlaylistID  string `json:"spotify_playlist_id"`
-	YTMusicPlaylistID  string `json:"ytmusic_playlist_id"`
-	Direction          string `json:"direction" binding:"required"`
-	DeletionMode       string `json:"deletion_mode"`
-	CreateOnPlatform   string `json:"create_on_platform"`
+	Name              string `json:"name"`
+	SpotifyPlaylistID string `json:"spotify_playlist_id"`
+	YTMusicPlaylistID string `json:"ytmusic_playlist_id"`
+	Direction         string `json:"direction" binding:"required"`
+	DeletionMode      string `json:"deletion_mode"`
+	CreateOnPlatform  string `json:"create_on_platform"`
 }
 
 type MirrorPublicPlaylistRequest struct {

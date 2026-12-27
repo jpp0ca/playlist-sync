@@ -223,6 +223,10 @@ func computeTwoWay(
 		ytT, inYT := ytByID[entry.YTMusicVideoID]
 
 		if inSP && inYT {
+			if handledSP[spT.ID] || handledYT[ytT.ID] {
+				// Duplicate pairing (one track mapped to two counterparts); let the pairing passes re-pair it.
+				continue
+			}
 			handledSP[spT.ID] = true
 			handledYT[ytT.ID] = true
 			res.KeptSnapshot = append(res.KeptSnapshot, entry)

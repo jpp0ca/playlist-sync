@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api/client';
-import type { ItemResolutionInput, PlaylistLink, SyncRun, SyncRunItem } from '../api/types';
+import type {
+  ItemResolutionInput,
+  PlaylistLink,
+  SyncRun,
+  SyncRunItem,
+  YouTubeQuotaStatus,
+} from '../api/types';
 
 function formatDuration(ms: number) {
   if (!ms || ms <= 0) return '--:--';
@@ -24,6 +30,7 @@ export default function SyncPreviewPage() {
   const navigate = useNavigate();
   const [link, setLink] = useState<PlaylistLink | null>(null);
   const [run, setRun] = useState<SyncRun | null>(null);
+  const [quota, setQuota] = useState<YouTubeQuotaStatus | null>(null);
   const [resolutions, setResolutions] = useState<Record<string, ItemResolutionInput>>({});
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -39,6 +46,7 @@ export default function SyncPreviewPage() {
       setLoading(true);
       setError('');
       try {
+        api.getYouTubeQuota().then(setQuota).catch(() => {});
         if (runId) {
           const existing = await api.getSyncRun(runId);
           setRun(existing);
@@ -162,6 +170,11 @@ export default function SyncPreviewPage() {
   }
 
   const items = run?.items ?? [];
+  const estimatedYTCost =
+    run && run.status === 'preview'
+      ? (run.summary.added_to_ytmusic + run.summary.removed_from_ytmusic) * 50 +
+        (link && !link.ytmusic_playlist_id && run.summary.added_to_ytmusic > 0 ? 100 : 0)
+      : 0;
   const conflicts = items.filter((i) => i.action === 'conflict');
   const unmatched = items.filter((i) => i.action === 'unmatched');
   const autoOps = items.filter(
@@ -209,6 +222,14 @@ export default function SyncPreviewPage() {
       {run?.status === 'failed' && run.error_message && (
         <div className="rounded-md border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
           {run.error_message}
+        </div>
+      )}
+
+      {quota && estimatedYTCost > quota.remaining && (
+        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+          Estimated YouTube quota needed: ~{estimatedYTCost.toLocaleString()} units, remaining today:{' '}
+          {quota.remaining.toLocaleString()} / {quota.daily_limit.toLocaleString()}. Resets at{' '}
+          {new Date(quota.resets_at).toLocaleString()}.
         </div>
       )}
 

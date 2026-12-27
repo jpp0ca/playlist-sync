@@ -333,9 +333,24 @@ func (p *SpotifyProvider) RemoveTracks(ctx context.Context, playlistID string, t
 	return nil
 }
 
+// MoveItem moves the item at index `from` so it lands before the item currently at `insertBefore`
+// (both indexes refer to positions before the move, per Spotify reorder semantics).
+func (p *SpotifyProvider) MoveItem(ctx context.Context, playlistID string, from, insertBefore int) error {
+	body := map[string]int{"range_start": from, "insert_before": insertBefore, "range_length": 1}
+	path := "/playlists/" + url.PathEscape(playlistID) + "/items"
+	if _, err := p.doJSON(ctx, http.MethodPut, path, body, nil); err != nil {
+		return fmt.Errorf("reorder spotify playlist item %d: %w", from, err)
+	}
+	return nil
+}
+
 func (p *SpotifyProvider) SearchTracks(ctx context.Context, query string, limit int) ([]models.Track, error) {
 	if limit <= 0 {
 		limit = 5
+	}
+	// Spotify Feb 2026 API caps /v1/search limit at 10 in Development Mode.
+	if limit > 10 {
+		limit = 10
 	}
 	res, err := p.client.Search(ctx, query, spotify.SearchTypeTrack, spotify.Limit(limit))
 	if err != nil {

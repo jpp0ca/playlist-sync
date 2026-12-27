@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
+import RepairControl from '../components/RepairControl';
 import type {
   CredentialStatus,
   DeletionMode,
@@ -8,6 +9,7 @@ import type {
   Playlist,
   PlaylistLink,
   SyncDirection,
+  YouTubeQuotaStatus,
 } from '../api/types';
 
 export default function DashboardPage() {
@@ -16,8 +18,10 @@ export default function DashboardPage() {
   const [links, setLinks] = useState<PlaylistLink[]>([]);
   const [spPlaylists, setSpPlaylists] = useState<Playlist[]>([]);
   const [ytPlaylists, setYtPlaylists] = useState<Playlist[]>([]);
+  const [quota, setQuota] = useState<YouTubeQuotaStatus | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const didInitialLoad = useRef(false);
 
   // Create link form
   const [linkName, setLinkName] = useState('');
@@ -35,9 +39,14 @@ export default function DashboardPage() {
   const load = async () => {
     setError('');
     try {
-      const [st, l] = await Promise.all([api.getAuthStatus(), api.listLinks()]);
+      const [st, l, q] = await Promise.all([
+        api.getAuthStatus(),
+        api.listLinks(),
+        api.getYouTubeQuota().catch(() => null),
+      ]);
       setStatuses(st);
       setLinks(l);
+      if (q) setQuota(q);
       const spConnected = st.find((x) => x.platform === 'spotify')?.connected;
       const ytConnected = st.find((x) => x.platform === 'ytmusic')?.connected;
       if (spConnected) {
@@ -52,6 +61,9 @@ export default function DashboardPage() {
   };
 
   useEffect(() => {
+    // Avoid double-fetching YouTube playlists in React StrictMode (saves API quota).
+    if (didInitialLoad.current) return;
+    didInitialLoad.current = true;
     void load();
   }, []);
 
@@ -162,6 +174,18 @@ export default function DashboardPage() {
           >
             YT Music: {ytConnected ? 'Connected' : 'Not connected'}
           </span>
+          {quota && (
+            <span
+              className={`px-2.5 py-1 rounded-full border font-mono ${
+                quota.remaining < 1000
+                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                  : 'border-slate-700 bg-slate-900 text-slate-300'
+              }`}
+              title={`Estimated YouTube Data API v3 units used today (${quota.day} PT). Resets at ${new Date(quota.resets_at).toLocaleString()}.`}
+            >
+              YT Quota: {quota.units_used.toLocaleString()} / {quota.daily_limit.toLocaleString()}
+            </span>
+          )}
           {(!spConnected || !ytConnected) && (
             <Link to="/settings" className="text-emerald-400 hover:underline ml-1">
               Connect accounts
@@ -243,6 +267,7 @@ export default function DashboardPage() {
                     Unlink
                   </button>
                 </div>
+                <RepairControl link={link} />
               </div>
             ))}
           </div>

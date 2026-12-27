@@ -44,6 +44,7 @@ export interface PlaylistLink {
   is_public_mirror: boolean;
   source_platform?: Platform;
   keep_updating: boolean;
+  synced_cover_url?: string;
   last_synced_at?: string;
   created_at: string;
   updated_at: string;
@@ -117,4 +118,28 @@ export interface ItemResolutionInput {
   item_id: string;
   resolution: string;
   selected_target_id?: string;
+}
+
+export interface RepairStatus {
+  link_id: string;
+  source_platform: Platform;
+  status: 'running' | 'done' | 'failed';
+  progress_current: number;
+  progress_total: number;
+  message?: string;
+  error?: string;
+  cover_updated: boolean;
+  cover_skipped?: boolean;
+  cover_error?: string;
+  tracks_moved: number;
+  started_at: string;
+  finished_at?: string;
+}
+
+export interface YouTubeQuotaStatus {
+  day: string;
+  units_used: number;
+  daily_limit: number;
+  remaining: number;
+  resets_at: string;
 }

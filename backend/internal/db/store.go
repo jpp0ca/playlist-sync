@@ -126,14 +126,14 @@ func (s *Store) CreateLink(ctx context.Context, link models.PlaylistLink) (model
 		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
 		RETURNING id, user_id, name, spotify_playlist_id, ytmusic_playlist_id,
 			direction, deletion_mode, is_public_mirror, source_platform, keep_updating,
-			last_synced_at, created_at, updated_at
+			synced_cover_url, last_synced_at, created_at, updated_at
 	`,
 		link.UserID, link.Name, link.SpotifyPlaylistID, link.YTMusicPlaylistID,
 		link.Direction, link.DeletionMode, link.IsPublicMirror, link.SourcePlatform, link.KeepUpdating,
 	).Scan(
 		&link.ID, &link.UserID, &link.Name, &link.SpotifyPlaylistID, &link.YTMusicPlaylistID,
 		&link.Direction, &link.DeletionMode, &link.IsPublicMirror, &link.SourcePlatform, &link.KeepUpdating,
-		&link.LastSyncedAt, &link.CreatedAt, &link.UpdatedAt,
+		&link.SyncedCoverURL, &link.LastSyncedAt, &link.CreatedAt, &link.UpdatedAt,
 	)
 	return link, err
 }
@@ -142,7 +142,7 @@ func (s *Store) ListLinks(ctx context.Context, userID string) ([]models.Playlist
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, user_id, name, spotify_playlist_id, ytmusic_playlist_id,
 			direction, deletion_mode, is_public_mirror, source_platform, keep_updating,
-			last_synced_at, created_at, updated_at
+			synced_cover_url, last_synced_at, created_at, updated_at
 		FROM playlist_links
 		WHERE user_id = $1
 		ORDER BY created_at DESC
@@ -158,7 +158,7 @@ func (s *Store) ListLinks(ctx context.Context, userID string) ([]models.Playlist
 		if err := rows.Scan(
 			&l.ID, &l.UserID, &l.Name, &l.SpotifyPlaylistID, &l.YTMusicPlaylistID,
 			&l.Direction, &l.DeletionMode, &l.IsPublicMirror, &l.SourcePlatform, &l.KeepUpdating,
-			&l.LastSyncedAt, &l.CreatedAt, &l.UpdatedAt,
+			&l.SyncedCoverURL, &l.LastSyncedAt, &l.CreatedAt, &l.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -172,13 +172,13 @@ func (s *Store) GetLink(ctx context.Context, userID, linkID string) (models.Play
 	err := s.pool.QueryRow(ctx, `
 		SELECT id, user_id, name, spotify_playlist_id, ytmusic_playlist_id,
 			direction, deletion_mode, is_public_mirror, source_platform, keep_updating,
-			last_synced_at, created_at, updated_at
+			synced_cover_url, last_synced_at, created_at, updated_at
 		FROM playlist_links
 		WHERE user_id = $1 AND id = $2
 	`, userID, linkID).Scan(
 		&l.ID, &l.UserID, &l.Name, &l.SpotifyPlaylistID, &l.YTMusicPlaylistID,
 		&l.Direction, &l.DeletionMode, &l.IsPublicMirror, &l.SourcePlatform, &l.KeepUpdating,
-		&l.LastSyncedAt, &l.CreatedAt, &l.UpdatedAt,
+		&l.SyncedCoverURL, &l.LastSyncedAt, &l.CreatedAt, &l.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return l, ErrNotFound
@@ -194,11 +194,11 @@ func (s *Store) UpdateLink(ctx context.Context, link models.PlaylistLink) (model
 		WHERE user_id = $1 AND id = $2
 		RETURNING id, user_id, name, spotify_playlist_id, ytmusic_playlist_id,
 			direction, deletion_mode, is_public_mirror, source_platform, keep_updating,
-			last_synced_at, created_at, updated_at
+			synced_cover_url, last_synced_at, created_at, updated_at
 	`, link.UserID, link.ID, link.Name, link.SpotifyPlaylistID, link.YTMusicPlaylistID, link.Direction, link.DeletionMode, link.KeepUpdating).Scan(
 		&link.ID, &link.UserID, &link.Name, &link.SpotifyPlaylistID, &link.YTMusicPlaylistID,
 		&link.Direction, &link.DeletionMode, &link.IsPublicMirror, &link.SourcePlatform, &link.KeepUpdating,
-		&link.LastSyncedAt, &link.CreatedAt, &link.UpdatedAt,
+		&link.SyncedCoverURL, &link.LastSyncedAt, &link.CreatedAt, &link.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return link, ErrNotFound
@@ -220,6 +220,36 @@ func (s *Store) DeleteLink(ctx context.Context, userID, linkID string) error {
 func (s *Store) MarkLinkSynced(ctx context.Context, linkID string) error {
 	_, err := s.pool.Exec(ctx, `UPDATE playlist_links SET last_synced_at = NOW(), updated_at = NOW() WHERE id = $1`, linkID)
 	return err
+}
+
+func (s *Store) UpdateLinkSyncedCover(ctx context.Context, linkID, coverURL string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE playlist_links SET synced_cover_url = $2, updated_at = NOW() WHERE id = $1`, linkID, coverURL)
+	return err
+}
+
+func (s *Store) IncrementYouTubeQuota(ctx context.Context, userID, day string, units int) error {
+	if units <= 0 {
+		return nil
+	}
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO youtube_quota_usage (user_id, day, units_used, updated_at)
+		VALUES ($1, $2::date, $3, NOW())
+		ON CONFLICT (user_id, day) DO UPDATE SET
+			units_used = youtube_quota_usage.units_used + EXCLUDED.units_used,
+			updated_at = NOW()
+	`, userID, day, units)
+	return err
+}
+
+func (s *Store) GetYouTubeQuota(ctx context.Context, userID, day string) (int, error) {
+	var used int
+	err := s.pool.QueryRow(ctx, `
+		SELECT units_used FROM youtube_quota_usage WHERE user_id = $1 AND day = $2::date
+	`, userID, day).Scan(&used)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	return used, err
 }
 
 func (s *Store) GetSnapshot(ctx context.Context, linkID string) ([]models.SnapshotEntry, error) {

@@ -16,8 +16,10 @@ import (
 // @Summary      Get platform connection statuses
 // @Description  Returns connection metadata for Spotify and YouTube Music without exposing credentials
 // @Tags         auth
+// @Security     ApiKeyAuth
 // @Produce      json
 // @Success      200  {array}   models.CredentialStatus
+// @Failure      401  {object}  models.ErrorResponse
 // @Failure      500  {object}  models.ErrorResponse
 // @Router       /api/auth/status [get]
 func (s *Server) GetAuthStatus(c *gin.Context) {
@@ -33,10 +35,12 @@ func (s *Server) GetAuthStatus(c *gin.Context) {
 // @Summary      Start Spotify OAuth2 Authorization Code login
 // @Description  Redirects the browser to Spotify authorization screen or returns auth_url when format=json
 // @Tags         auth
+// @Security     ApiKeyAuth
 // @Produce      json
 // @Param        format  query     string  false  "Set to json to return the auth URL instead of redirecting"
 // @Success      200     {object}  map[string]string
 // @Failure      400     {object}  models.ErrorResponse
+// @Failure      401     {object}  models.ErrorResponse
 // @Failure      500     {object}  models.ErrorResponse
 // @Router       /api/auth/spotify/login [get]
 func (s *Server) SpotifyLogin(c *gin.Context) {
@@ -115,8 +119,10 @@ func (s *Server) SpotifyCallback(c *gin.Context) {
 // @Summary      Disconnect Spotify account
 // @Description  Removes stored Spotify credentials for the current user
 // @Tags         auth
+// @Security     ApiKeyAuth
 // @Produce      json
 // @Success      200  {object}  map[string]string
+// @Failure      401  {object}  models.ErrorResponse
 // @Failure      500  {object}  models.ErrorResponse
 // @Router       /api/auth/spotify [delete]
 func (s *Server) DisconnectSpotify(c *gin.Context) {
@@ -131,10 +137,12 @@ func (s *Server) DisconnectSpotify(c *gin.Context) {
 // @Summary      Start Google / YouTube Music OAuth2 login
 // @Description  Redirects the browser to Google consent screen or returns auth_url when format=json
 // @Tags         auth
+// @Security     ApiKeyAuth
 // @Produce      json
 // @Param        format  query     string  false  "Set to json to return the auth URL instead of redirecting"
 // @Success      200     {object}  map[string]string
 // @Failure      400     {object}  models.ErrorResponse
+// @Failure      401     {object}  models.ErrorResponse
 // @Failure      500     {object}  models.ErrorResponse
 // @Router       /api/auth/youtube/login [get]
 func (s *Server) YouTubeLogin(c *gin.Context) {
@@ -213,8 +221,10 @@ func (s *Server) YouTubeCallback(c *gin.Context) {
 // @Summary      Disconnect YouTube Music account
 // @Description  Removes stored Google / YouTube Music credentials for the current user
 // @Tags         auth
+// @Security     ApiKeyAuth
 // @Produce      json
 // @Success      200  {object}  map[string]string
+// @Failure      401  {object}  models.ErrorResponse
 // @Failure      500  {object}  models.ErrorResponse
 // @Router       /api/auth/ytmusic [delete]
 func (s *Server) DisconnectYTMusic(c *gin.Context) {

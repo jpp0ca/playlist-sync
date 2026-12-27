@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 import { Link, NavLink, Route, Routes } from 'react-router-dom';
-import { api } from './api/client';
+import { api, getStoredApiKey, onUnauthorized, setStoredApiKey } from './api/client';
 import type { SyncRun } from './api/types';
 import DashboardPage from './pages/DashboardPage';
 import HistoryPage from './pages/HistoryPage';
@@ -16,8 +16,18 @@ const navClass = ({ isActive }: { isActive: boolean }) =>
 
 export default function App() {
   const [activeRuns, setActiveRuns] = useState<SyncRun[]>([]);
+  const [locked, setLocked] = useState(false);
+  const [keyInput, setKeyInput] = useState(() => getStoredApiKey());
+  const [keyError, setKeyError] = useState('');
+  const [unlocking, setUnlocking] = useState(false);
 
   useEffect(() => {
+    onUnauthorized(() => setLocked(true));
+    return () => onUnauthorized(null);
+  }, []);
+
+  useEffect(() => {
+    if (locked) return;
     let cancelled = false;
     const poll = async () => {
       try {
@@ -35,7 +45,61 @@ export default function App() {
       cancelled = true;
       window.clearInterval(id);
     };
-  }, []);
+  }, [locked]);
+
+  const handleUnlock = async (e: FormEvent) => {
+    e.preventDefault();
+    setKeyError('');
+    setUnlocking(true);
+    setStoredApiKey(keyInput);
+    try {
+      await api.getAuthStatus();
+      setLocked(false);
+    } catch {
+      setKeyError('Invalid API key.');
+      setLocked(true);
+    } finally {
+      setUnlocking(false);
+    }
+  };
+
+  if (locked) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center px-4">
+        <form
+          onSubmit={(e) => void handleUnlock(e)}
+          className="w-full max-w-sm rounded-lg border border-slate-800 bg-slate-900/70 p-6 space-y-4"
+        >
+          <div>
+            <h1 className="text-lg font-semibold text-white">Playlist Sync</h1>
+            <p className="text-xs text-slate-400 mt-1">
+              Enter the owner API key configured on the backend (APP_API_KEY).
+            </p>
+          </div>
+          {keyError && (
+            <div className="rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+              {keyError}
+            </div>
+          )}
+          <input
+            type="password"
+            value={keyInput}
+            onChange={(e) => setKeyInput(e.target.value)}
+            placeholder="Owner API key"
+            autoFocus
+            className="w-full rounded border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500"
+          />
+          <button
+            type="submit"
+            disabled={unlocking || !keyInput.trim()}
+            className="w-full rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-4 py-2 text-sm font-medium text-white"
+          >
+            {unlocking ? 'Checking...' : 'Unlock'}
+          </button>
+        </form>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">

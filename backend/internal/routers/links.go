@@ -16,8 +16,10 @@ import (
 // @Summary      List playlist links
 // @Description  Returns all linked playlist pairs and public mirrors
 // @Tags         links
+// @Security     ApiKeyAuth
 // @Produce      json
 // @Success      200  {array}   models.PlaylistLink
+// @Failure      401  {object}  models.ErrorResponse
 // @Failure      500  {object}  models.ErrorResponse
 // @Router       /api/links [get]
 func (s *Server) ListLinks(c *gin.Context) {
@@ -34,8 +36,10 @@ func (s *Server) ListLinks(c *gin.Context) {
 // @Description  Returns a single playlist link by ID
 // @Tags         links
 // @Produce      json
+// @Security     ApiKeyAuth
 // @Param        id   path      string  true  "Link ID"
 // @Success      200  {object}  models.PlaylistLink
+// @Failure      401  {object}  models.ErrorResponse
 // @Failure      404  {object}  models.ErrorResponse
 // @Router       /api/links/{id} [get]
 func (s *Server) GetLink(c *gin.Context) {
@@ -58,8 +62,10 @@ func (s *Server) GetLink(c *gin.Context) {
 // @Accept       json
 // @Produce      json
 // @Param        body  body      models.CreateLinkRequest  true  "Playlist link configuration"
+// @Security     ApiKeyAuth
 // @Success      201   {object}  models.PlaylistLink
 // @Failure      400   {object}  models.ErrorResponse
+// @Failure      401   {object}  models.ErrorResponse
 // @Failure      502   {object}  models.ErrorResponse
 // @Router       /api/links [post]
 func (s *Server) CreateLink(c *gin.Context) {
@@ -178,6 +184,7 @@ func (s *Server) CreateLink(c *gin.Context) {
 // @Produce      json
 // @Param        body  body      models.MirrorPublicPlaylistRequest  true  "Public playlist source"
 // @Success      201   {object}  models.PlaylistLink
+// @Security     ApiKeyAuth
 // @Failure      400   {object}  models.ErrorResponse
 // @Failure      401   {object}  models.ErrorResponse
 // @Failure      502   {object}  models.ErrorResponse
@@ -239,7 +246,7 @@ func (s *Server) MirrorPublicPlaylist(c *gin.Context) {
 			c.JSON(http.StatusBadGateway, models.ErrorResponse{Error: err.Error()})
 			return
 		}
-		srcDetail, err := yt.GetPlaylist(c.Request.Context(), ytID)
+		srcDetail, err := yt.GetPublicPlaylist(c.Request.Context(), ytID)
 		if err != nil {
 			c.JSON(http.StatusBadGateway, models.ErrorResponse{Error: err.Error()})
 			return
@@ -283,8 +290,10 @@ func (s *Server) MirrorPublicPlaylist(c *gin.Context) {
 // @Produce      json
 // @Param        id    path      string                    true  "Link ID"
 // @Param        body  body      models.UpdateLinkRequest  true  "Fields to update"
+// @Security     ApiKeyAuth
 // @Success      200   {object}  models.PlaylistLink
 // @Failure      400   {object}  models.ErrorResponse
+// @Failure      401   {object}  models.ErrorResponse
 // @Failure      404   {object}  models.ErrorResponse
 // @Router       /api/links/{id} [patch]
 func (s *Server) UpdateLink(c *gin.Context) {
@@ -341,8 +350,10 @@ func (s *Server) UpdateLink(c *gin.Context) {
 // @Description  Removes a playlist link and its sync history without deleting the underlying playlists
 // @Tags         links
 // @Produce      json
+// @Security     ApiKeyAuth
 // @Param        id   path      string  true  "Link ID"
 // @Success      200  {object}  map[string]string
+// @Failure      401  {object}  models.ErrorResponse
 // @Failure      404  {object}  models.ErrorResponse
 // @Router       /api/links/{id} [delete]
 func (s *Server) DeleteLink(c *gin.Context) {

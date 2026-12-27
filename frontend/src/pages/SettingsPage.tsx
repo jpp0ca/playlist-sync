@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { API_BASE_URL, api } from '../api/client';
+import { api, getStoredApiKey, setStoredApiKey } from '../api/client';
 import type { CredentialStatus } from '../api/types';
 
 export default function SettingsPage() {
@@ -38,6 +38,24 @@ export default function SettingsPage() {
     }
   };
 
+  const startOAuth = async (platform: 'spotify' | 'ytmusic') => {
+    setError('');
+    try {
+      const res =
+        platform === 'spotify' ? await api.getSpotifyLoginUrl() : await api.getYouTubeLoginUrl();
+      window.location.assign(res.auth_url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : `Failed to start ${platform} sign-in`);
+    }
+  };
+
+  const clearApiKey = () => {
+    setStoredApiKey('');
+    window.location.reload();
+  };
+
+  const hasApiKey = Boolean(getStoredApiKey());
+
   return (
     <div className="space-y-6 max-w-3xl">
       <div>
@@ -69,12 +87,12 @@ export default function SettingsPage() {
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <a
-              href={`${API_BASE_URL}/api/auth/spotify/login`}
+            <button
+              onClick={() => void startOAuth('spotify')}
               className="px-4 py-2 rounded bg-emerald-600 hover:bg-emerald-500 text-sm font-medium text-white"
             >
               {spotify?.connected ? 'Reconnect Spotify' : 'Connect Spotify'}
-            </a>
+            </button>
             {spotify?.connected && (
               <button
                 onClick={() => void disconnect('spotify')}
@@ -98,12 +116,12 @@ export default function SettingsPage() {
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <a
-              href={`${API_BASE_URL}/api/auth/youtube/login`}
+            <button
+              onClick={() => void startOAuth('ytmusic')}
               className="px-4 py-2 rounded bg-sky-600 hover:bg-sky-500 text-sm font-medium text-white"
             >
               {ytmusic?.connected ? 'Reconnect Google' : 'Connect Google'}
-            </a>
+            </button>
             {ytmusic?.connected && (
               <button
                 onClick={() => void disconnect('ytmusic')}
@@ -115,6 +133,23 @@ export default function SettingsPage() {
           </div>
         </div>
       </section>
+
+      {hasApiKey && (
+        <section className="rounded-lg border border-slate-800 bg-slate-900/50 p-5 flex items-center justify-between gap-4">
+          <div>
+            <h2 className="text-sm font-medium text-white">Owner API Key</h2>
+            <p className="text-xs text-slate-400 mt-1">
+              Stored in this browser&apos;s local storage to unlock protected API requests.
+            </p>
+          </div>
+          <button
+            onClick={clearApiKey}
+            className="px-3 py-2 rounded border border-slate-700 text-xs text-slate-300 hover:text-red-300"
+          >
+            Lock / Clear Key
+          </button>
+        </section>
+      )}
     </div>
   );
 }

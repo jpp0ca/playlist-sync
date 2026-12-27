@@ -23,11 +23,13 @@ var (
 )
 
 type SyncService struct {
-	store             *db.Store
-	spotifyOAuth      *providers.SpotifyOAuth
-	youtubeOAuth      *providers.YouTubeOAuth
-	ytmusicServiceURL string
-	jobs              *JobQueue
+	store              *db.Store
+	spotifyOAuth       *providers.SpotifyOAuth
+	youtubeOAuth       *providers.YouTubeOAuth
+	ytmusicServiceURL  string
+	ytmusicInternalKey string
+	jobs               *JobQueue
+	repairs            *repairTracker
 }
 
 func NewSyncService(store *db.Store, spotifyOAuth *providers.SpotifyOAuth, youtubeOAuth *providers.YouTubeOAuth, ytmusicServiceURL string) *SyncService {
@@ -37,7 +39,12 @@ func NewSyncService(store *db.Store, spotifyOAuth *providers.SpotifyOAuth, youtu
 		youtubeOAuth:      youtubeOAuth,
 		ytmusicServiceURL: ytmusicServiceURL,
 		jobs:              NewJobQueue(2, 64),
+		repairs:           &repairTracker{byLinkID: make(map[string]models.RepairStatus)},
 	}
+}
+
+func (s *SyncService) SetYTMusicInternalKey(key string) {
+	s.ytmusicInternalKey = key
 }
 
 func (s *SyncService) GetSpotifyProvider(ctx context.Context, userID string) (*providers.SpotifyProvider, error) {
@@ -70,7 +77,7 @@ func (s *SyncService) GetYTMusicProvider(ctx context.Context, userID string, req
 		if required {
 			return nil, ErrPlatformNotConnected
 		}
-		return providers.NewHybridYTMusicProvider(nil, s.ytmusicServiceURL, ""), nil
+		return providers.NewHybridYTMusicProvider(nil, s.ytmusicServiceURL, "").WithSidecarKey(s.ytmusicInternalKey), nil
 	}
 	if err != nil {
 		return nil, err
@@ -86,7 +93,9 @@ func (s *SyncService) GetYTMusicProvider(ctx context.Context, userID string, req
 	if err != nil {
 		return nil, err
 	}
-	return providers.NewHybridYTMusicProvider(httpClient, s.ytmusicServiceURL, cred.AccountID), nil
+	return providers.NewHybridYTMusicProvider(httpClient, s.ytmusicServiceURL, cred.AccountID).
+		WithSidecarKey(s.ytmusicInternalKey).
+		WithQuotaTracker(func(units int) { s.recordYouTubeQuota(userID, units) }), nil
 }
 
 // StartPreviewJob validates prerequisites, persists a queued sync run, and computes the diff/matches asynchronously.
@@ -143,7 +152,13 @@ func (s *SyncService) executePreview(ctx context.Context, userID, linkID, runID 
 		spTracks = spDetail.Tracks
 	}
 	if link.YTMusicPlaylistID != "" {
-		ytDetail, err := yt.GetPlaylist(ctx, link.YTMusicPlaylistID)
+		var ytDetail models.PlaylistDetail
+		var err error
+		if isPublicYTMusicMirrorSource(link) {
+			ytDetail, err = yt.GetPublicPlaylist(ctx, link.YTMusicPlaylistID)
+		} else {
+			ytDetail, err = yt.GetPlaylist(ctx, link.YTMusicPlaylistID)
+		}
 		if err != nil {
 			_ = s.store.FailSyncRun(ctx, runID, err.Error())
 			return
@@ -483,10 +498,13 @@ func (s *SyncService) executeApply(ctx context.Context, userID, runID string) {
 		} else {
 			link.SpotifyPlaylistID = created.ID
 			_, _ = s.store.UpdateLink(ctx, link)
-			if srcDetail, err := yt.GetPlaylist(ctx, link.YTMusicPlaylistID); err == nil && srcDetail.CoverURL != "" {
+			if srcDetail, err := yt.GetPublicPlaylist(ctx, link.YTMusicPlaylistID); err == nil && srcDetail.CoverURL != "" {
 				if img, ct, err := downloadCoverImage(ctx, srcDetail.CoverURL); err == nil {
 					if err := sp.UploadCover(ctx, created.ID, img, ct); err != nil {
 						log.Printf("cover transfer to spotify skipped: %v", err)
+					} else {
+						link.SyncedCoverURL = srcDetail.CoverURL
+						_ = s.store.UpdateLinkSyncedCover(ctx, link.ID, srcDetail.CoverURL)
 					}
 				}
 			}
@@ -505,6 +523,9 @@ func (s *SyncService) executeApply(ctx context.Context, userID, runID string) {
 				if img, ct, err := downloadCoverImage(ctx, srcDetail.CoverURL); err == nil {
 					if err := yt.UploadCover(ctx, created.ID, img, ct); err != nil {
 						log.Printf("cover transfer to youtube skipped: %v", err)
+					} else {
+						link.SyncedCoverURL = srcDetail.CoverURL
+						_ = s.store.UpdateLinkSyncedCover(ctx, link.ID, srcDetail.CoverURL)
 					}
 				}
 			}
@@ -571,7 +592,12 @@ func (s *SyncService) rebuildSnapshot(ctx context.Context, userID string, link m
 	if err != nil {
 		return err
 	}
-	ytDetail, err := yt.GetPlaylist(ctx, link.YTMusicPlaylistID)
+	var ytDetail models.PlaylistDetail
+	if isPublicYTMusicMirrorSource(link) {
+		ytDetail, err = yt.GetPublicPlaylist(ctx, link.YTMusicPlaylistID)
+	} else {
+		ytDetail, err = yt.GetPlaylist(ctx, link.YTMusicPlaylistID)
+	}
 	if err != nil {
 		return err
 	}
@@ -583,35 +609,23 @@ func (s *SyncService) rebuildSnapshot(ctx context.Context, userID string, link m
 	for _, m := range mappings {
 		spToYT[m.SpotifyTrackID] = m.YTMusicVideoID
 	}
-	ytByID := make(map[string]models.Track, len(ytDetail.Tracks))
-	ytByKey := make(map[string]models.Track, len(ytDetail.Tracks))
-	for _, t := range ytDetail.Tracks {
-		ytByID[t.ID] = t
-		ytByKey[CanonicalKey(t)] = t
-	}
-
+	// Pair one-to-one: each YT Music track backs at most one Spotify track, so duplicate
+	// songs (same title on two albums) each get their own counterpart.
+	pairs := PairTracks(spDetail.Tracks, ytDetail.Tracks, spToYT)
 	entries := make([]models.SnapshotEntry, 0, len(spDetail.Tracks))
-	seen := make(map[string]bool)
-	for _, spT := range spDetail.Tracks {
-		var ytT models.Track
-		ok := false
-		if ytID, exists := spToYT[spT.ID]; exists {
-			ytT, ok = ytByID[ytID]
+	for i, spT := range spDetail.Tracks {
+		if pairs[i] < 0 {
+			continue
 		}
-		if !ok {
-			ytT, ok = ytByKey[CanonicalKey(spT)]
-		}
-		if ok && !seen[spT.ID+":"+ytT.ID] {
-			seen[spT.ID+":"+ytT.ID] = true
-			entries = append(entries, models.SnapshotEntry{
-				CanonicalKey:   CanonicalKey(spT),
-				SpotifyTrackID: spT.ID,
-				YTMusicVideoID: ytT.ID,
-				Title:          spT.Title,
-				Artist:         PrimaryArtist(spT),
-				DurationMS:     spT.DurationMS,
-			})
-		}
+		ytT := ytDetail.Tracks[pairs[i]]
+		entries = append(entries, models.SnapshotEntry{
+			CanonicalKey:   CanonicalKey(spT),
+			SpotifyTrackID: spT.ID,
+			YTMusicVideoID: ytT.ID,
+			Title:          spT.Title,
+			Artist:         PrimaryArtist(spT),
+			DurationMS:     spT.DurationMS,
+		})
 	}
 	return s.store.SaveSnapshot(ctx, link.ID, entries)
 }

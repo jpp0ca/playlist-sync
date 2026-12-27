@@ -18,6 +18,8 @@ type Config struct {
 	GoogleClientSecret string
 	GoogleRedirectURL  string
 	YTMusicServiceURL  string
+	YTMusicInternalKey string
+	AppAPIKey          string
 	CORSOrigin         string
 	FrontendURL        string
 }
@@ -37,6 +39,8 @@ func Load() (Config, error) {
 		GoogleClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"),
 		GoogleRedirectURL:  envOrDefault("GOOGLE_REDIRECT_URL", "http://127.0.0.1:8080/api/auth/youtube/callback"),
 		YTMusicServiceURL:  envOrDefault("YTMUSIC_SERVICE_URL", "http://localhost:8001"),
+		YTMusicInternalKey: os.Getenv("YTMUSIC_INTERNAL_KEY"),
+		AppAPIKey:          os.Getenv("APP_API_KEY"),
 		CORSOrigin:         envOrDefault("CORS_ORIGIN", "http://localhost:5173"),
 		FrontendURL:        envOrDefault("FRONTEND_URL", "http://localhost:5173"),
 	}

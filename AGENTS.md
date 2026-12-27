@@ -14,6 +14,12 @@ Monorepo for cross-platform playlist synchronization between Spotify and YouTube
 - Credentials stored in PostgreSQL must be encrypted with AES-256-GCM using `APP_ENCRYPTION_KEY`.
 - Keep changes minimal and test non-trivial logic (crypto, diffing, matching, API handlers).
 - All domain tables carry `user_id` so multi-user support can be added later (seeded with default local user `00000000-0000-0000-0000-000000000001`).
+- Optional env vars `APP_API_KEY` (backend `X-API-Key` owner gate) and `YTMUSIC_INTERNAL_KEY` (sidecar `X-Internal-Key` shared secret) protect hosted deployments; when unset locally, auth gates are bypassed.
+
+## Architecture Decision Records (ADRs)
+- Record significant architectural, security, and hosting decisions in `docs/adr/` as sequential markdown files (`NNNN-short-title.md`).
+- Follow the format and index rules in `docs/adr/README.md`, and keep the index table updated whenever an ADR is added or its status changes.
+- Check existing ADRs before proposing changes that conflict with accepted decisions (or write a new ADR superseding the old one).
 
 ## Key Sync Semantics
 - Owned links support `spotify_to_ytmusic`, `ytmusic_to_spotify`, and `two_way`.
