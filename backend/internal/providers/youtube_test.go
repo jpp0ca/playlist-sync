@@ -56,6 +56,13 @@ func TestHybridYTMusicProviderCRUDAndSidecarSearch(t *testing.T) {
 				"snippet": map[string]any{"title": "Mirror"},
 			})
 		case r.Method == http.MethodPost && r.URL.Path == "/playlistItems":
+			if addedVideoID == "" {
+				// Simulate transient YouTube 409 ABORTED lock once to verify retry succeeds.
+				addedVideoID = "retried"
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"error":{"code":409,"status":"ABORTED"}}`))
+				return
+			}
 			var body struct {
 				Snippet struct {
 					ResourceID struct {

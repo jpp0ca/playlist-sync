@@ -40,18 +40,27 @@ def create_app(client_factory: ClientFactory = default_client_factory) -> FastAP
         "/search/songs",
         response_model=SearchSongsResponse,
         tags=["search"],
-        summary="Search YouTube Music songs with structured metadata (unauthenticated)",
+        summary="Search YouTube Music songs (or fallback videos) with structured metadata (unauthenticated)",
     )
     def search_songs(
         q: str = Query(..., min_length=1),
-        limit: int = Query(default=5, ge=1, le=20),
+        limit: int = Query(default=20, ge=1, le=30),
+        filter: str = Query(default="songs", pattern="^(songs|videos)$"),
     ) -> SearchSongsResponse:
         try:
             client = client_factory()
-            raw_items = client.search(q, filter="songs", limit=limit) or []
+            raw_items = client.search(q, filter=filter, limit=limit) or []
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"Failed to search songs: {exc}") from exc
-        tracks = [t for t in (normalize_track(item) for item in raw_items) if t is not None][:limit]
+        seen = set()
+        tracks = []
+        for item in raw_items:
+            t = normalize_track(item)
+            if t is not None and t.id not in seen:
+                seen.add(t.id)
+                tracks.append(t)
+                if len(tracks) >= limit:
+                    break
         return SearchSongsResponse(query=q, tracks=tracks)
 
     return app

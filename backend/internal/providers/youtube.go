@@ -300,9 +300,16 @@ func (p *HybridYTMusicProvider) AddTracks(ctx context.Context, playlistID string
 	if p.ytHTTPClient == nil {
 		return fmt.Errorf("youtube oauth client is required to add tracks")
 	}
-	for _, t := range tracks {
+	for i, t := range tracks {
 		if t.ID == "" {
 			continue
+		}
+		if i > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(150 * time.Millisecond):
+			}
 		}
 		body := map[string]any{
 			"snippet": map[string]any{
@@ -313,7 +320,7 @@ func (p *HybridYTMusicProvider) AddTracks(ctx context.Context, playlistID string
 				},
 			},
 		}
-		if err := p.doYTJSON(ctx, http.MethodPost, "/playlistItems?part=snippet", body, nil); err != nil {
+		if err := p.doYTJSONWithRetry(ctx, http.MethodPost, "/playlistItems?part=snippet", body, nil); err != nil {
 			return fmt.Errorf("add track %s to youtube playlist: %w", t.ID, err)
 		}
 	}
@@ -324,25 +331,72 @@ func (p *HybridYTMusicProvider) RemoveTracks(ctx context.Context, playlistID str
 	if p.ytHTTPClient == nil {
 		return fmt.Errorf("youtube oauth client is required to remove tracks")
 	}
-	for _, t := range tracks {
+	for i, t := range tracks {
 		if t.SetVideoID == "" {
 			continue
 		}
+		if i > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(150 * time.Millisecond):
+			}
+		}
 		path := "/playlistItems?id=" + url.QueryEscape(t.SetVideoID)
-		if err := p.doYTJSON(ctx, http.MethodDelete, path, nil, nil); err != nil {
+		if err := p.doYTJSONWithRetry(ctx, http.MethodDelete, path, nil, nil); err != nil {
 			return fmt.Errorf("remove playlist item %s from youtube: %w", t.SetVideoID, err)
 		}
 	}
 	return nil
 }
 
+// doYTJSONWithRetry retries transient YouTube Data API errors (409 ABORTED playlist lock, 429, 5xx).
+func (p *HybridYTMusicProvider) doYTJSONWithRetry(ctx context.Context, method, path string, body any, out any) error {
+	const maxAttempts = 4
+	backoff := 400 * time.Millisecond
+	var lastErr error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		status, err := p.doYTJSONStatus(ctx, method, path, body, out)
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if !isRetryableYTStatus(status) || attempt == maxAttempts {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(backoff):
+		}
+		backoff *= 2
+	}
+	return lastErr
+}
+
+func isRetryableYTStatus(status int) bool {
+	return status == http.StatusConflict ||
+		status == http.StatusTooManyRequests ||
+		status == http.StatusInternalServerError ||
+		status == http.StatusBadGateway ||
+		status == http.StatusServiceUnavailable ||
+		status == http.StatusGatewayTimeout
+}
+
 // SearchTracks uses the unauthenticated ytmusic-service so searches get typed YT Music
 // song metadata without consuming YouTube Data API v3's 100-unit search quota.
 func (p *HybridYTMusicProvider) SearchTracks(ctx context.Context, query string, limit int) ([]models.Track, error) {
+	return p.SearchTracksWithFilter(ctx, query, limit, "songs")
+}
+
+func (p *HybridYTMusicProvider) SearchTracksWithFilter(ctx context.Context, query string, limit int, filter string) ([]models.Track, error) {
 	if limit <= 0 {
-		limit = 5
+		limit = 20
 	}
-	path := fmt.Sprintf("/search/songs?q=%s&limit=%d", url.QueryEscape(query), limit)
+	if filter == "" {
+		filter = "songs"
+	}
+	path := fmt.Sprintf("/search/songs?q=%s&limit=%d&filter=%s", url.QueryEscape(query), limit, url.QueryEscape(filter))
 	var res struct {
 		Tracks []models.Track `json:"tracks"`
 	}
@@ -380,40 +434,45 @@ func (p *HybridYTMusicProvider) getPublicPlaylistFromSidecar(ctx context.Context
 }
 
 func (p *HybridYTMusicProvider) doYTJSON(ctx context.Context, method, path string, body any, out any) error {
+	_, err := p.doYTJSONStatus(ctx, method, path, body, out)
+	return err
+}
+
+func (p *HybridYTMusicProvider) doYTJSONStatus(ctx context.Context, method, path string, body any, out any) (int, error) {
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		reader = bytes.NewReader(raw)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, p.ytAPIBase+path, reader)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := p.ytHTTPClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("youtube api request failed: %w", err)
+		return 0, fmt.Errorf("youtube api request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	respBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return err
+		return resp.StatusCode, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("youtube api returned %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
+		return resp.StatusCode, fmt.Errorf("youtube api returned %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
 	}
 	if out != nil && len(respBytes) > 0 {
 		if err := json.Unmarshal(respBytes, out); err != nil {
-			return fmt.Errorf("decode youtube api response: %w", err)
+			return resp.StatusCode, fmt.Errorf("decode youtube api response: %w", err)
 		}
 	}
-	return nil
+	return resp.StatusCode, nil
 }
 
 func (p *HybridYTMusicProvider) doSidecarJSON(ctx context.Context, method, path string, out any) error {

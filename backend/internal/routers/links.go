@@ -172,7 +172,7 @@ func (s *Server) CreateLink(c *gin.Context) {
 
 // MirrorPublicPlaylist godoc
 // @Summary      Mirror a public playlist to the other platform
-// @Description  Creates a new owned playlist on the target platform and establishes a one-way public mirror link
+// @Description  Creates a one-way public mirror link; the owned target playlist is created only when Apply Sync is confirmed
 // @Tags         links
 // @Accept       json
 // @Produce      json
@@ -202,7 +202,7 @@ func (s *Server) MirrorPublicPlaylist(c *gin.Context) {
 			c.JSON(http.StatusBadGateway, models.ErrorResponse{Error: err.Error()})
 			return
 		}
-		yt, err := s.syncService.GetYTMusicProvider(c.Request.Context(), s.currentUserID(), true)
+		_, err = s.syncService.GetYTMusicProvider(c.Request.Context(), s.currentUserID(), true)
 		if errors.Is(err, services.ErrPlatformNotConnected) {
 			c.JSON(http.StatusUnauthorized, models.ErrorResponse{Error: "ytmusic is not connected"})
 			return
@@ -220,12 +220,8 @@ func (s *Server) MirrorPublicPlaylist(c *gin.Context) {
 		if name == "" {
 			name = srcDetail.Name
 		}
-		created, err := yt.CreatePlaylist(c.Request.Context(), name, "Public playlist mirror from Spotify", false)
-		if err != nil {
-			c.JSON(http.StatusBadGateway, models.ErrorResponse{Error: err.Error()})
-			return
-		}
-		ytID = created.ID
+		// Defer creating the target YouTube Music playlist until the user confirms Apply Sync.
+		ytID = ""
 		direction = models.DirectionSpotifyToYTMusic
 	case models.PlatformYTMusic:
 		ytID = providers.ExtractYTMusicPlaylistID(req.SourcePlaylist)
@@ -234,7 +230,7 @@ func (s *Server) MirrorPublicPlaylist(c *gin.Context) {
 			c.JSON(http.StatusBadGateway, models.ErrorResponse{Error: err.Error()})
 			return
 		}
-		sp, err := s.syncService.GetSpotifyProvider(c.Request.Context(), s.currentUserID())
+		_, err = s.syncService.GetSpotifyProvider(c.Request.Context(), s.currentUserID())
 		if errors.Is(err, services.ErrPlatformNotConnected) {
 			c.JSON(http.StatusUnauthorized, models.ErrorResponse{Error: "spotify is not connected"})
 			return
@@ -252,12 +248,8 @@ func (s *Server) MirrorPublicPlaylist(c *gin.Context) {
 		if name == "" {
 			name = srcDetail.Name
 		}
-		created, err := sp.CreatePlaylist(c.Request.Context(), name, "Public playlist mirror from YouTube Music", false)
-		if err != nil {
-			c.JSON(http.StatusBadGateway, models.ErrorResponse{Error: err.Error()})
-			return
-		}
-		spID = created.ID
+		// Defer creating the target Spotify playlist until the user confirms Apply Sync.
+		spID = ""
 		direction = models.DirectionYTMusicToSpotify
 	default:
 		c.JSON(http.StatusBadRequest, models.ErrorResponse{Error: "source_platform must be spotify or ytmusic"})

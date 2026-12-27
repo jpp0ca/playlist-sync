@@ -347,7 +347,7 @@ const docTemplate = `{
         },
         "/api/links/mirror": {
             "post": {
-                "description": "Creates a new owned playlist on the target platform and establishes a one-way public mirror link",
+                "description": "Creates a one-way public mirror link; the owned target playlist is created only when Apply Sync is confirmed",
                 "consumes": [
                     "application/json"
                 ],

@@ -189,12 +189,13 @@ func (s *Store) GetLink(ctx context.Context, userID, linkID string) (models.Play
 func (s *Store) UpdateLink(ctx context.Context, link models.PlaylistLink) (models.PlaylistLink, error) {
 	err := s.pool.QueryRow(ctx, `
 		UPDATE playlist_links
-		SET name = $3, direction = $4, deletion_mode = $5, keep_updating = $6, updated_at = NOW()
+		SET name = $3, spotify_playlist_id = $4, ytmusic_playlist_id = $5,
+			direction = $6, deletion_mode = $7, keep_updating = $8, updated_at = NOW()
 		WHERE user_id = $1 AND id = $2
 		RETURNING id, user_id, name, spotify_playlist_id, ytmusic_playlist_id,
 			direction, deletion_mode, is_public_mirror, source_platform, keep_updating,
 			last_synced_at, created_at, updated_at
-	`, link.UserID, link.ID, link.Name, link.Direction, link.DeletionMode, link.KeepUpdating).Scan(
+	`, link.UserID, link.ID, link.Name, link.SpotifyPlaylistID, link.YTMusicPlaylistID, link.Direction, link.DeletionMode, link.KeepUpdating).Scan(
 		&link.ID, &link.UserID, &link.Name, &link.SpotifyPlaylistID, &link.YTMusicPlaylistID,
 		&link.Direction, &link.DeletionMode, &link.IsPublicMirror, &link.SourcePlatform, &link.KeepUpdating,
 		&link.LastSyncedAt, &link.CreatedAt, &link.UpdatedAt,

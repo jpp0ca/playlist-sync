@@ -1,3 +1,4 @@
+import os
 from typing import Any, Callable, Dict, List, Optional
 
 from ytmusicapi import YTMusic
@@ -8,7 +9,8 @@ ClientFactory = Callable[[], Any]
 
 
 def default_client_factory() -> YTMusic:
-    return YTMusic()
+    location = os.getenv("YTMUSIC_LOCATION", "US")
+    return YTMusic(location=location) if location else YTMusic()
 
 
 def parse_duration_ms(item: Dict[str, Any]) -> int:

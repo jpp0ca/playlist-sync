@@ -203,7 +203,7 @@ export default function DashboardPage() {
                     )}
                   </div>
                   <div className="text-xs text-slate-400">
-                    Spotify: {link.spotify_playlist_id} | YT Music: {link.ytmusic_playlist_id}
+                    Spotify: {link.spotify_playlist_id || 'Pending (created on Apply Sync)'} | YT Music: {link.ytmusic_playlist_id || 'Pending (created on Apply Sync)'}
                   </div>
                   <div className="text-xs text-slate-500">
                     Last synced: {link.last_synced_at ? new Date(link.last_synced_at).toLocaleString() : 'Never'}
@@ -346,7 +346,7 @@ export default function DashboardPage() {
         <form onSubmit={handleMirror} className="rounded-lg border border-slate-800 bg-slate-900/50 p-5 space-y-4">
           <h2 className="text-lg font-medium text-white">Mirror Public Playlist</h2>
           <p className="text-xs text-slate-400">
-            Creates an owned copy on the other platform and mirrors it one-way. After the first sync you can toggle Keep updating on or off.
+            Previews a one-way mirror first; the target playlist is created only when you confirm Apply Sync. After the first sync you can toggle Keep updating on or off.
           </p>
 
           <div>

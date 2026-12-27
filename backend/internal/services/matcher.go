@@ -11,12 +11,23 @@ import (
 	"playlist-sync/internal/models"
 )
 
-const AutoMatchThreshold = 0.78
+const AutoMatchThreshold = 0.85
 
-var noiseTagRe = regexp.MustCompile(`(?i)[\(\[](feat\.?|ft\.?|official\s*(music\s*)?(video|audio)|lyric(s)?\s*video|audio|hd|4k|remaster(ed)?(\s*\d{4})?|explicit|clean)[^\)\]]*[\)\]]`)
+var (
+	noiseTagRe      = regexp.MustCompile(`(?i)[\(\[](feat\.?|ft\.?|official\s*(music\s*)?(video|audio)|lyric(s)?\s*video|audio|hd|4k|remaster(ed)?(\s*\d{4})?|\d{4}\s*remaster(ed)?|explicit|clean)[^\)\]]*[\)\]]`)
+	dashSuffixRe    = regexp.MustCompile(`(?i)\s+-\s+((\d{4}\s+)?remaster(ed)?(\s*\d{4})?|single\s+version|radio\s+edit|album\s+version|mono|stereo|explicit|clean)\b.*$`)
+	versionNoiseRe  = regexp.MustCompile(`(?i)\b(live|karaoke|tribute|cover|remix|slowed|reverb|instrumental|acoustic)\b`)
+)
+
+func CleanTitleForSearch(title string) string {
+	cleaned := dashSuffixRe.ReplaceAllString(title, "")
+	cleaned = noiseTagRe.ReplaceAllString(cleaned, " ")
+	return strings.Join(strings.Fields(cleaned), " ")
+}
 
 func NormalizeText(s string) string {
-	cleaned := noiseTagRe.ReplaceAllString(s, " ")
+	cleaned := dashSuffixRe.ReplaceAllString(s, " ")
+	cleaned = noiseTagRe.ReplaceAllString(cleaned, " ")
 	cleaned = strings.ToLower(cleaned)
 	var b strings.Builder
 	b.Grow(len(cleaned))
@@ -45,11 +56,21 @@ func CanonicalKey(t models.Track) string {
 }
 
 func BuildSearchQuery(t models.Track) string {
-	artist := PrimaryArtist(t)
+	title := CleanTitleForSearch(t.Title)
+	artist := strings.TrimSpace(PrimaryArtist(t))
 	if artist == "" {
-		return strings.TrimSpace(t.Title)
+		return title
 	}
-	return fmt.Sprintf("%s %s", strings.TrimSpace(t.Title), strings.TrimSpace(artist))
+	return fmt.Sprintf("%s %s", title, artist)
+}
+
+func BuildFallbackSearchQuery(t models.Track) string {
+	title := CleanTitleForSearch(t.Title)
+	artist := strings.TrimSpace(PrimaryArtist(t))
+	if artist == "" {
+		return title
+	}
+	return fmt.Sprintf("%s - %s", artist, title)
 }
 
 func MatchConfidence(source, candidate models.Track) float64 {
@@ -61,7 +82,16 @@ func MatchConfidence(source, candidate models.Track) float64 {
 	artistScore := artistSimilarity(source.Artists, candidate.Artists)
 	durationScore := durationSimilarity(source.DurationMS, candidate.DurationMS)
 
-	score := 0.55*titleScore + 0.30*artistScore + 0.15*durationScore
+	// Weight title + artist heavily (95%); duration only breaks ties between valid recordings.
+	score := 0.58*titleScore + 0.37*artistScore + 0.05*durationScore
+
+	// Penalize live/cover/karaoke/remix versions when the source track is not one.
+	if versionNoiseRe.MatchString(candidate.Title) && !versionNoiseRe.MatchString(source.Title) {
+		score -= 0.15
+	}
+	if score < 0 {
+		score = 0
+	}
 	return math.Round(score*1000) / 1000
 }
 
@@ -73,9 +103,17 @@ func RankCandidates(source models.Track, candidates []models.Track) (*models.Tra
 		track models.Track
 		score float64
 	}
+	seen := make(map[string]bool, len(candidates))
 	list := make([]scored, 0, len(candidates))
 	for _, cand := range candidates {
+		if cand.ID == "" || seen[cand.ID] {
+			continue
+		}
+		seen[cand.ID] = true
 		list = append(list, scored{track: cand, score: MatchConfidence(source, cand)})
+	}
+	if len(list) == 0 {
+		return nil, 0, []models.Track{}
 	}
 	sort.SliceStable(list, func(i, j int) bool {
 		return list[i].score > list[j].score

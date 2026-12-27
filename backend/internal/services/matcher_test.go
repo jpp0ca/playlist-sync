@@ -49,3 +49,17 @@ func TestMatchConfidenceLowScoreForMismatch(t *testing.T) {
 		t.Fatalf("expected low score below threshold, got %.3f", score)
 	}
 }
+
+func TestCleanDashRemasterAndPenalizeLive(t *testing.T) {
+	src := models.Track{ID: "sp1", Title: "Ramble On - 1990 Remaster", Artists: []string{"Led Zeppelin"}, DurationMS: 263000}
+	if got := BuildSearchQuery(src); got != "Ramble On Led Zeppelin" {
+		t.Fatalf("expected cleaned query, got %q", got)
+	}
+	studio := models.Track{ID: "yt_studio", Title: "Ramble On (Remaster)", Artists: []string{"Led Zeppelin"}, DurationMS: 269000}
+	live := models.Track{ID: "yt_live", Title: "Ramble On (Live)", Artists: []string{"Led Zeppelin"}, DurationMS: 264000}
+
+	best, score, _ := RankCandidates(src, []models.Track{live, studio})
+	if best == nil || best.ID != "yt_studio" || score < AutoMatchThreshold {
+		t.Fatalf("expected studio >= %.2f to beat live, got best=%+v score=%.3f", AutoMatchThreshold, best, score)
+	}
+}

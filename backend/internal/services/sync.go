@@ -98,13 +98,20 @@ func (s *SyncService) PreviewSync(ctx context.Context, userID, linkID string) (m
 		return models.SyncRun{}, fmt.Errorf("ytmusic: %w", err)
 	}
 
-	spDetail, err := sp.GetPlaylist(ctx, link.SpotifyPlaylistID)
-	if err != nil {
-		return models.SyncRun{}, err
+	var spTracks, ytTracks []models.Track
+	if link.SpotifyPlaylistID != "" {
+		spDetail, err := sp.GetPlaylist(ctx, link.SpotifyPlaylistID)
+		if err != nil {
+			return models.SyncRun{}, err
+		}
+		spTracks = spDetail.Tracks
 	}
-	ytDetail, err := yt.GetPlaylist(ctx, link.YTMusicPlaylistID)
-	if err != nil {
-		return models.SyncRun{}, err
+	if link.YTMusicPlaylistID != "" {
+		ytDetail, err := yt.GetPlaylist(ctx, link.YTMusicPlaylistID)
+		if err != nil {
+			return models.SyncRun{}, err
+		}
+		ytTracks = ytDetail.Tracks
 	}
 
 	snapshot, err := s.store.GetSnapshot(ctx, link.ID)
@@ -123,7 +130,7 @@ func (s *SyncService) PreviewSync(ctx context.Context, userID, linkID string) (m
 		ytToSP[m.YTMusicVideoID] = m.SpotifyTrackID
 	}
 
-	diff := ComputeDiff(link, spDetail.Tracks, ytDetail.Tracks, snapshot, mappings)
+	diff := ComputeDiff(link, spTracks, ytTracks, snapshot, mappings)
 	items := make([]models.SyncRunItem, 0, len(diff.Ops))
 	var summary models.SyncRunSummary
 
@@ -170,7 +177,7 @@ func (s *SyncService) PreviewSync(ctx context.Context, userID, linkID string) (m
 
 func (s *SyncService) resolveAddMatch(ctx context.Context, target providers.MusicProvider, src models.Track, cachedTargetID string, item *models.SyncRunItem) {
 	query := BuildSearchQuery(src)
-	candidates, err := target.SearchTracks(ctx, query, 5)
+	candidates, err := target.SearchTracks(ctx, query, 20)
 	if err != nil {
 		item.ErrorMessage = err.Error()
 		item.Action = models.ActionUnmatched
@@ -185,7 +192,7 @@ func (s *SyncService) resolveAddMatch(ctx context.Context, target providers.Musi
 				item.MatchedTrack = &match
 				item.SelectedTargetID = match.ID
 				item.Confidence = 1.0
-				item.Candidates = candidates
+				item.Candidates = limitCandidates(candidates, 5)
 				item.Resolution = models.ResolutionAuto
 				return
 			}
@@ -194,13 +201,27 @@ func (s *SyncService) resolveAddMatch(ctx context.Context, target providers.Musi
 		item.MatchedTrack = &match
 		item.SelectedTargetID = cachedTargetID
 		item.Confidence = 1.0
-		item.Candidates = candidates
+		item.Candidates = limitCandidates(candidates, 5)
 		item.Resolution = models.ResolutionAuto
 		return
 	}
 
 	best, confidence, ranked := RankCandidates(src, candidates)
-	item.Candidates = ranked
+	// YT Music songs search sometimes buries official releases; try alternate query and videos fallback.
+	if yt, ok := target.(*providers.HybridYTMusicProvider); ok && confidence < 0.90 {
+		if alt, err := yt.SearchTracksWithFilter(ctx, BuildFallbackSearchQuery(src), 20, "songs"); err == nil {
+			candidates = append(candidates, alt...)
+			best, confidence, ranked = RankCandidates(src, candidates)
+		}
+		if confidence < AutoMatchThreshold {
+			if vids, err := yt.SearchTracksWithFilter(ctx, query, 20, "videos"); err == nil {
+				candidates = append(candidates, vids...)
+				best, confidence, ranked = RankCandidates(src, candidates)
+			}
+		}
+	}
+
+	item.Candidates = limitCandidates(ranked, 5)
 	item.Confidence = confidence
 	if best != nil && confidence >= AutoMatchThreshold {
 		item.MatchedTrack = best
@@ -211,6 +232,13 @@ func (s *SyncService) resolveAddMatch(ctx context.Context, target providers.Musi
 	item.MatchedTrack = best
 	item.Action = models.ActionUnmatched
 	item.Resolution = models.ResolutionPending
+}
+
+func limitCandidates(tracks []models.Track, n int) []models.Track {
+	if len(tracks) <= n {
+		return tracks
+	}
+	return tracks[:n]
 }
 
 func (s *SyncService) ApplySync(ctx context.Context, userID, runID string, req models.ApplySyncRequest) (models.SyncRun, error) {
@@ -346,25 +374,47 @@ func (s *SyncService) ApplySync(ctx context.Context, userID, runID string, req m
 	}
 
 	var applyErr error
-	if len(addToSP) > 0 {
+	// Create deferred target playlist only once the user confirms Apply Sync.
+	if (len(addToSP) > 0 || len(rmFromSP) > 0) && link.SpotifyPlaylistID == "" {
+		created, err := sp.CreatePlaylist(ctx, link.Name, "Public playlist mirror from YouTube Music", false)
+		if err != nil {
+			applyErr = err
+			summary.Failed += len(addToSP)
+		} else {
+			link.SpotifyPlaylistID = created.ID
+			_, _ = s.store.UpdateLink(ctx, link)
+		}
+	}
+	if (len(addToYT) > 0 || len(rmFromYT) > 0) && link.YTMusicPlaylistID == "" {
+		created, err := yt.CreatePlaylist(ctx, link.Name, "Public playlist mirror from Spotify", false)
+		if err != nil {
+			applyErr = err
+			summary.Failed += len(addToYT)
+		} else {
+			link.YTMusicPlaylistID = created.ID
+			_, _ = s.store.UpdateLink(ctx, link)
+		}
+	}
+
+	if applyErr == nil && len(addToSP) > 0 {
 		if err := sp.AddTracks(ctx, link.SpotifyPlaylistID, addToSP); err != nil {
 			applyErr = err
 			summary.Failed += len(addToSP)
 		}
 	}
-	if len(rmFromSP) > 0 {
+	if applyErr == nil && len(rmFromSP) > 0 {
 		if err := sp.RemoveTracks(ctx, link.SpotifyPlaylistID, rmFromSP); err != nil {
 			applyErr = err
 			summary.Failed += len(rmFromSP)
 		}
 	}
-	if len(addToYT) > 0 {
+	if applyErr == nil && len(addToYT) > 0 {
 		if err := yt.AddTracks(ctx, link.YTMusicPlaylistID, addToYT); err != nil {
 			applyErr = err
 			summary.Failed += len(addToYT)
 		}
 	}
-	if len(rmFromYT) > 0 {
+	if applyErr == nil && len(rmFromYT) > 0 {
 		if err := yt.RemoveTracks(ctx, link.YTMusicPlaylistID, rmFromYT); err != nil {
 			applyErr = err
 			summary.Failed += len(rmFromYT)
