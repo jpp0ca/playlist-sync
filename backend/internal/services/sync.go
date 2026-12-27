@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log"
+	"net/http"
 	"time"
 
 	"playlist-sync/internal/db"
@@ -383,6 +386,13 @@ func (s *SyncService) ApplySync(ctx context.Context, userID, runID string, req m
 		} else {
 			link.SpotifyPlaylistID = created.ID
 			_, _ = s.store.UpdateLink(ctx, link)
+			if srcDetail, err := yt.GetPlaylist(ctx, link.YTMusicPlaylistID); err == nil && srcDetail.CoverURL != "" {
+				if img, ct, err := downloadCoverImage(ctx, srcDetail.CoverURL); err == nil {
+					if err := sp.UploadCover(ctx, created.ID, img, ct); err != nil {
+						log.Printf("cover transfer to spotify skipped: %v", err)
+					}
+				}
+			}
 		}
 	}
 	if (len(addToYT) > 0 || len(rmFromYT) > 0) && link.YTMusicPlaylistID == "" {
@@ -393,6 +403,13 @@ func (s *SyncService) ApplySync(ctx context.Context, userID, runID string, req m
 		} else {
 			link.YTMusicPlaylistID = created.ID
 			_, _ = s.store.UpdateLink(ctx, link)
+			if srcDetail, err := sp.GetPlaylist(ctx, link.SpotifyPlaylistID); err == nil && srcDetail.CoverURL != "" {
+				if img, ct, err := downloadCoverImage(ctx, srcDetail.CoverURL); err == nil {
+					if err := yt.UploadCover(ctx, created.ID, img, ct); err != nil {
+						log.Printf("cover transfer to youtube skipped: %v", err)
+					}
+				}
+			}
 		}
 	}
 
@@ -509,4 +526,29 @@ func mappingSource(resolution string) string {
 		return "manual"
 	}
 	return "auto"
+}
+
+func downloadCoverImage(ctx context.Context, imageURL string) ([]byte, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, imageURL, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	client := &http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, "", fmt.Errorf("download cover returned %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 5*1024*1024))
+	if err != nil {
+		return nil, "", err
+	}
+	ct := resp.Header.Get("Content-Type")
+	if ct == "" {
+		ct = http.DetectContentType(data)
+	}
+	return data, ct, nil
 }

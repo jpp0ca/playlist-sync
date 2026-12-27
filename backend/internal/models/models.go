@@ -70,6 +70,7 @@ type PlaylistDetail struct {
 	IsPublic    bool    `json:"is_public"`
 	IsOwned     bool    `json:"is_owned"`
 	URL         string  `json:"url,omitempty"`
+	CoverURL    string  `json:"cover_url,omitempty"`
 	Tracks      []Track `json:"tracks"`
 }
 

@@ -315,7 +315,7 @@ func (s *Store) CreateSyncRun(ctx context.Context, userID, linkID, status string
 	run.Summary = summary
 	run.Items = make([]models.SyncRunItem, 0, len(items))
 
-	for _, item := range items {
+	for idx, item := range items {
 		srcJSON, _ := json.Marshal(item.SourceTrack)
 		var matchedJSON []byte
 		if item.MatchedTrack != nil {
@@ -330,13 +330,13 @@ func (s *Store) CreateSyncRun(ctx context.Context, userID, linkID, status string
 			INSERT INTO sync_run_items (
 				run_id, action, source_platform, target_platform,
 				source_track, matched_track, candidates, confidence,
-				resolution, selected_target_id, error_message
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+				resolution, selected_target_id, error_message, position
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
 			RETURNING id
 		`,
 			run.ID, item.Action, item.SourcePlatform, item.TargetPlatform,
 			srcJSON, matchedJSON, candJSON, item.Confidence,
-			item.Resolution, item.SelectedTargetID, item.ErrorMessage,
+			item.Resolution, item.SelectedTargetID, item.ErrorMessage, idx,
 		).Scan(&item.ID)
 		if err != nil {
 			return models.SyncRun{}, err
@@ -373,7 +373,7 @@ func (s *Store) GetSyncRun(ctx context.Context, userID, runID string) (models.Sy
 			resolution, selected_target_id, error_message
 		FROM sync_run_items
 		WHERE run_id = $1
-		ORDER BY id
+		ORDER BY position ASC, id ASC
 	`, run.ID)
 	if err != nil {
 		return run, err
