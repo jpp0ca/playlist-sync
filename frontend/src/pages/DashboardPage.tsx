@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import {
@@ -526,9 +527,9 @@ export default function DashboardPage() {
       )}
 
       {/* Load Tape Drawer / Mobile Sheet */}
-      {drawerOpen && (
+      {drawerOpen && createPortal(
         <div
-          className="fixed inset-0 z-40 flex items-end md:items-start md:pt-20 justify-center p-0 md:p-4 backdrop-blur-[2px]"
+          className="fixed inset-0 z-50 flex items-end md:items-start md:pt-20 justify-center p-0 md:p-4 backdrop-blur-[2px]"
           style={{ background: 'var(--backdrop)' }}
           role="dialog"
           aria-modal="true"
@@ -537,7 +538,7 @@ export default function DashboardPage() {
             if (e.target === e.currentTarget) setDrawerOpen(false);
           }}
         >
-          <div className="drawer-in deck-shell w-full md:max-w-lg rounded-t-2xl md:rounded-2xl p-5 sm:p-6 space-y-5 max-h-[90vh] overflow-y-auto">
+          <div className="drawer-in deck-shell w-full md:max-w-lg rounded-t-2xl md:rounded-2xl p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:p-6 space-y-5 max-h-[90dvh] overflow-y-auto">
             <div className="flex items-center justify-between gap-4">
               <h2 className="font-display text-xl font-bold text-ink">
                 {drawerTab === 'owned' ? 'Link Playlists' : 'Mirror Public'}
@@ -700,7 +701,8 @@ export default function DashboardPage() {
               </form>
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
