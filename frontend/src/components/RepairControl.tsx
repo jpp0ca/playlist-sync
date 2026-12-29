@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
 import type { Platform, PlaylistLink, RepairStatus } from '../api/types';
+import { DeckIcon, StatusLamp } from './DeckUI';
 
 const POLL_MS = 1500;
 
@@ -11,28 +12,21 @@ function summarize(st: RepairStatus): string {
       : st.message ?? 'Working...';
   }
   if (st.status === 'failed') {
-    return `Repair failed: ${st.error}`;
+    return st.error || 'Failed';
   }
   const parts: string[] = [];
-  if (st.tracks_moved > 0) {
-    parts.push(`Moved ${st.tracks_moved} track(s)`);
-  } else {
-    parts.push('Order ok');
-  }
-  if (st.cover_updated) {
-    parts.push('cover updated');
-  } else if (st.cover_skipped) {
-    parts.push('cover unchanged (skipped)');
-  } else if (st.cover_error) {
-    parts.push(`cover not updated (${st.cover_error})`);
-  }
-  return `${parts.join('; ')}.`;
+  parts.push(st.tracks_moved > 0 ? `${st.tracks_moved} moved` : 'Order ok');
+  if (st.cover_updated) parts.push('cover updated');
+  else if (st.cover_skipped) parts.push('cover unchanged');
+  else if (st.cover_error) parts.push(`cover: ${st.cover_error}`);
+  return parts.join(' · ');
 }
 
 export default function RepairControl({ link }: { link: PlaylistLink }) {
   const [status, setStatus] = useState<RepairStatus | null>(null);
   const [error, setError] = useState('');
   const [source, setSource] = useState<Platform>('spotify');
+  const [open, setOpen] = useState(false);
   const timer = useRef<number | undefined>(undefined);
 
   const isTwoWay = !link.is_public_mirror && link.direction === 'two_way';
@@ -46,18 +40,18 @@ export default function RepairControl({ link }: { link: PlaylistLink }) {
         setStatus(st);
         if (st.status === 'running') poll();
       } catch (e) {
-        setError(e instanceof Error ? e.message : 'Failed to load repair status');
+        setError(e instanceof Error ? e.message : 'Repair error');
       }
     }, POLL_MS);
   };
 
   useEffect(() => {
-    // Resume showing a repair that is still running after navigating away and back.
     api
       .getRepair(link.id)
       .then((st) => {
         if (st.status === 'running') {
           setStatus(st);
+          setOpen(true);
           poll();
         }
       })
@@ -79,7 +73,7 @@ export default function RepairControl({ link }: { link: PlaylistLink }) {
       );
       poll();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to start repair');
+      setError(e instanceof Error ? e.message : 'Failed');
     }
   };
 
@@ -87,39 +81,65 @@ export default function RepairControl({ link }: { link: PlaylistLink }) {
   const running = status?.status === 'running';
 
   return (
-    <div className="w-full flex flex-wrap items-center gap-2 text-xs">
-      {isTwoWay && (
-        <select
-          value={source}
-          onChange={(e) => setSource(e.target.value as Platform)}
-          disabled={running}
-          className="rounded border border-slate-700 bg-slate-800 px-2 py-1.5 text-slate-200"
-          title="Which playlist's order and cover should be copied"
+    <div className="pt-2.5 border-t border-[var(--line-subtle)]">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => setOpen((prev) => !prev)}
+          className="inline-flex items-center gap-1.5 text-[11px] tabular-mono uppercase tracking-wider font-semibold text-ink-soft hover:text-ink transition"
+          aria-expanded={open}
         >
-          <option value="spotify">Copy from Spotify</option>
-          <option value="ytmusic">Copy from YT Music</option>
-        </select>
+          <DeckIcon name="wrench" className="h-3.5 w-3.5" />
+          <span>Repair</span>
+        </button>
+
+        {status && (
+          <span
+            className={`inline-flex items-center gap-1.5 text-[11px] tabular-mono ${
+              status.status === 'failed' ? 'text-yt-ink' : 'text-ink-soft'
+            }`}
+          >
+            <StatusLamp
+              tone={status.status === 'running' ? 'amber' : status.status === 'failed' ? 'red' : 'green'}
+              pulse={running}
+            />
+            <span className="truncate max-w-[200px] sm:max-w-[300px]">{summarize(status)}</span>
+          </span>
+        )}
+      </div>
+
+      {open && (
+        <div className="deck-tray rounded-lg p-2.5 mt-2 flex flex-wrap items-center gap-2">
+          {isTwoWay && (
+            <select
+              value={source}
+              onChange={(e) => setSource(e.target.value as Platform)}
+              disabled={running}
+              className="deck-input rounded-md px-2.5 py-1.5 text-xs font-medium"
+            >
+              <option value="spotify">Spotify</option>
+              <option value="ytmusic">YT Music</option>
+            </select>
+          )}
+          <button
+            type="button"
+            onClick={() => void start(true, false)}
+            disabled={running}
+            className="deck-btn rounded-md px-3 py-1.5 text-xs font-semibold"
+          >
+            {running ? '...' : 'Order'}
+          </button>
+          <button
+            type="button"
+            onClick={() => void start(false, true, true)}
+            disabled={running}
+            className="deck-btn rounded-md px-3 py-1.5 text-xs font-semibold"
+          >
+            {running ? '...' : 'Cover'}
+          </button>
+          {error && <span className="text-xs font-medium text-yt-ink">{error}</span>}
+        </div>
       )}
-      <button
-        onClick={() => void start(true, false)}
-        disabled={running}
-        className="px-3 py-1.5 rounded font-medium border border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700 disabled:opacity-50"
-        title="Reorder target tracks to match the source playlist (50 YT quota units per moved track)"
-      >
-        {running ? 'Fixing...' : 'Fix order'}
-      </button>
-      <button
-        onClick={() => void start(false, true, true)}
-        disabled={running}
-        className="px-3 py-1.5 rounded font-medium border border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700 disabled:opacity-50"
-        title="Re-copy the playlist cover from the source playlist (50 YT quota units)"
-      >
-        {running ? 'Fixing...' : 'Fix cover'}
-      </button>
-      {status && (
-        <span className={status.status === 'failed' ? 'text-red-300' : 'text-slate-400'}>{summarize(status)}</span>
-      )}
-      {error && <span className="text-red-300">{error}</span>}
     </div>
   );
 }
