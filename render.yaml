@@ -1,5 +1,17 @@
 services:
   - type: web
+    name: playlist-sync-ytmusic-service
+    runtime: docker
+    plan: free
+    rootDir: ytmusic-service
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "8001"
+      - key: YTMUSIC_INTERNAL_KEY
+        sync: false
+
+  - type: web
     name: playlist-sync-backend
     runtime: docker
     plan: free

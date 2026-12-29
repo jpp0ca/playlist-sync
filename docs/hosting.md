@@ -2,11 +2,11 @@
 
 This guide deploys `playlist-sync` at $0/month without a credit card using:
 - **PostgreSQL:** Neon
-- **YT Music sidecar (`ytmusic-service`):** Koyeb
-- **Go API (`backend`):** Render
+- **YT Music sidecar (`ytmusic-service`):** Render (free Docker web service)
+- **Go API (`backend`):** Render (free Docker web service)
 - **Frontend (`frontend`):** Cloudflare Pages (`*.pages.dev`)
 
-See [ADR 0001](./adr/0001-free-tier-hosting-and-owner-api-key.md) for the rationale and trade-offs, and [ADR 0002](./adr/0002-multi-user-authentication.md) for future multi-user auth.
+See [ADR 0001](./adr/0001-free-tier-hosting-and-owner-api-key.md) and [ADR 0003](./adr/0003-ytmusic-service-on-render.md) for the rationale and trade-offs, and [ADR 0002](./adr/0002-multi-user-authentication.md) for future multi-user auth.
 
 ## 0. Generate Secrets
 
@@ -24,41 +24,33 @@ openssl rand -hex 24   # YTMUSIC_INTERNAL_KEY (shared secret with ytmusic-servic
 2. Copy the connection string and ensure it ends with `?sslmode=require` (or `&sslmode=require` if query params exist).
 3. Schema migrations run automatically when `backend` boots.
 
-## 2. YT Music Sidecar (Koyeb)
+## 2. Backend & YT Music Sidecar (Render Blueprint)
 
-1. Create a free Koyeb Web Service connected to this GitHub repo.
-2. Set build method to **Dockerfile**, work directory `ytmusic-service`, and Dockerfile path `ytmusic-service/Dockerfile`.
-3. Add environment variable:
+Koyeb halted new dashboard deployments during its Mistral transition, so both services run on Render via [render.yaml](../render.yaml). Both spin down after 15 min idle, and sleeping services do not burn Render's 750 active instance hours/month pool.
+
+1. Push the latest `render.yaml` to GitHub.
+2. Open https://dashboard.render.com -> New -> **Blueprint** -> select this repo.
+3. For `playlist-sync-ytmusic-service`, set:
    - `YTMUSIC_INTERNAL_KEY`: generated value from step 0.
-4. Set health check path to `/health`.
-5. Deploy and note the HTTPS URL (e.g. `https://<service>.koyeb.app`).
-6. Verify:
-   - `curl https://<service>.koyeb.app/health` returns `{"status":"ok"}`.
-   - `curl "https://<service>.koyeb.app/search/songs?q=test&limit=1"` returns `401`.
-   - `curl -H "X-Internal-Key: <key>" "https://<service>.koyeb.app/search/songs?q=test&limit=1"` returns `200`.
-
-Note: Test search early to verify YouTube Music does not rate-limit or block Koyeb's IP.
-
-## 3. Go Backend API (Render)
-
-1. Create a free Render Web Service (or import [render.yaml](../render.yaml) Blueprint).
-2. Confirm `rootDir` is `backend`, runtime is Docker, plan is Free, and health check path is `/health`.
-3. Set environment variables:
+4. For `playlist-sync-backend`, set:
    - `PORT`: `8080`
-   - `DATABASE_URL`: Neon TLS connection string
+   - `DATABASE_URL`: `DATABASE_URL_UNPOOLED` from your local `.env` (Neon TLS connection string)
    - `APP_ENCRYPTION_KEY`: 32-byte hex key from step 0
    - `APP_API_KEY`: owner key from step 0
-   - `YTMUSIC_SERVICE_URL`: `https://<service>.koyeb.app`
-   - `YTMUSIC_INTERNAL_KEY`: same value set on Koyeb
-   - `CORS_ORIGIN`: `https://<project>.pages.dev` (update after step 4 if needed)
+   - `YTMUSIC_SERVICE_URL`: `https://<ytmusic-service>.onrender.com` (copy from the sidecar service URL after Blueprint creation)
+   - `YTMUSIC_INTERNAL_KEY`: same value set on `playlist-sync-ytmusic-service`
+   - `CORS_ORIGIN`: `https://<project>.pages.dev` (update after step 3)
    - `FRONTEND_URL`: `https://<project>.pages.dev`
    - `SPOTIFY_ID`, `SPOTIFY_SECRET`
    - `SPOTIFY_REDIRECT_URL`: `https://<backend>.onrender.com/api/auth/spotify/callback`
    - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`
    - `GOOGLE_REDIRECT_URL`: `https://<backend>.onrender.com/api/auth/youtube/callback`
-4. Deploy and check `https://<backend>.onrender.com/health` and `/swagger/index.html`.
+5. Verify both services:
+   - `curl https://<ytmusic-service>.onrender.com/health` returns `{"status":"ok"}`.
+   - `curl -H "X-Internal-Key: <key>" "https://<ytmusic-service>.onrender.com/search/songs?q=test&limit=1"` returns `200`.
+   - `curl https://<backend>.onrender.com/health` returns `{"status":"ok"}`.
 
-## 4. Frontend (Cloudflare Pages)
+## 3. Frontend (Cloudflare Pages)
 
 1. Create a Cloudflare Pages project connected to this GitHub repo.
 2. Configure build settings:
@@ -85,6 +77,6 @@ Note: Test search early to verify YouTube Music does not rate-limit or block Koy
 
 ## Operational Notes
 
-- Cold starts take ~30-60s when Render (15 min idle) or Koyeb (1 hr idle) wake up.
-- Render's free tier provides 750 active instance hours/month per workspace; keeping `ytmusic-service` on Koyeb avoids sharing that pool.
+- Cold starts take ~30-60s when Render wakes either service from its 15 min idle sleep.
+- Render's free tier provides 750 active instance hours/month shared across both services; sleeping services do not consume hours.
 - Local development stays unchanged: leave `APP_API_KEY` and `YTMUSIC_INTERNAL_KEY` empty in `.env` when using `docker-compose.yml`.
