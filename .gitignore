@@ -48,3 +48,4 @@ venv/
 
 # OS / Editor
 .DS_Store
+.neon
