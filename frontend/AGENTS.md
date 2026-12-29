@@ -14,6 +14,8 @@ React 18, Vite, TypeScript, Tailwind CSS, `react-router-dom`.
 - Keep API calls centralized in `src/api/client.ts`.
 - Keep TypeScript types in sync with `backend/docs/swagger.yaml`.
 - Do not use emojis in UI copy.
+- Keep UI copy minimal and self-evident: avoid eyebrow labels, instructional helper text, redundant counts beside lists, or wordy navigation copy (prefer icon actions like a back arrow, compact status indicators, and clear visual hierarchy over prose).
+- Respect both Light and Dark themes using the CSS variables in `src/index.css` (default theme: `system`).
 
 ## Verification
 ```sh

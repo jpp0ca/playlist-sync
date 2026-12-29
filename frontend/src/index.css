@@ -1,3 +1,608 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+:root,
+html[data-theme='light'] {
+  --desk-bg: #D7D1C5;
+  --desk-grad: linear-gradient(180deg, #DBD5C9 0%, #CFC8BA 100%);
+  --desk-dot: rgba(31, 30, 28, 0.055);
+
+  --casing: #E8E4DC;
+  --casing-glass: rgba(232, 228, 220, 0.94);
+  --casing-border: #A9A193;
+  --line: #C8C1B4;
+  --line-subtle: #DED8CC;
+
+  --keycap: #F4F1EA;
+  --keycap-hover: #FAF8F3;
+  --keycap-border: #C8C1B4;
+  --keycap-edge: #C9C2B5;
+  --keycap-top: #FFFFFF;
+
+  --tray: #DCD7CD;
+  --tray-deep: #CFC9BC;
+  --tray-border: #C8C1B4;
+
+  --input-bg: #FAF8F3;
+  --input-border: #A9A193;
+
+  --ink: #1F1E1C;
+  --ink-soft: #545049;
+  --ink-muted: #78736A;
+
+  --lcd-bg-top: #181C18;
+  --lcd-bg-bot: #1F241F;
+  --lcd-bezel: #121412;
+  --lcd-rim: rgba(255, 255, 255, 0.65);
+  --lcd-line: #323932;
+  --lcd-text: #DCE6CE;
+  --lcd-soft: #B4C0AE;
+  --lcd-dim: #889585;
+  --lcd-amber: #F4B942;
+  --lcd-green: #6BE08D;
+  --lcd-red: #F0645A;
+  --led-off-g: #293329;
+  --led-off-a: #353022;
+  --led-off-r: #362624;
+
+  --orange: #F04E23;
+  --orange-hover: #F6592F;
+  --orange-dark: #C23612;
+  --orange-soft: rgba(240, 78, 35, 0.12);
+  --orange-ink: #A82E0F;
+  --warn-bg: #FFF3EA;
+
+  --spotify: #268751;
+  --spotify-dark: #195E38;
+  --spotify-soft: rgba(38, 135, 81, 0.13);
+  --spotify-ink: #195E38;
+
+  --yt: #CC3636;
+  --yt-dark: #942323;
+  --yt-soft: rgba(204, 54, 54, 0.12);
+  --yt-ink: #942323;
+
+  --mirror: #2B6FA8;
+  --mirror-ink: #1C4E78;
+
+  --active-bg: #1E221E;
+  --active-ink: #DCE6CE;
+  --active-border: #121412;
+  --active-edge: #101210;
+  --active-top: rgba(255, 255, 255, 0.12);
+
+  --screw-hi: #D9D3C7;
+  --screw-mid: #9E9687;
+  --screw-lo: #7D7668;
+  --screw-slot: rgba(31, 30, 28, 0.55);
+
+  --label-base: #ECE7DD;
+  --label-band: rgba(31, 30, 28, 0.05);
+  --label-tag-bg: rgba(31, 30, 28, 0.86);
+  --label-tag-ink: #F4F1EA;
+  --thumb-bg: #F4F1EA;
+  --backdrop: rgba(20, 19, 17, 0.55);
+
+  --shadow-shell: 0 2px 0 #FFFFFF inset, 0 -2px 0 rgba(31, 30, 28, 0.08) inset, 0 10px 26px rgba(31, 30, 28, 0.1), 0 1px 3px rgba(31, 30, 28, 0.12);
+  --shadow-card: 0 1px 0 #FFFFFF inset, 0 3px 0 var(--keycap-edge), 0 6px 14px rgba(31, 30, 28, 0.08);
+  --shadow-key: 0 1px 0 #FFFFFF inset, 0 3px 0 var(--keycap-edge), 0 4px 8px rgba(31, 30, 28, 0.13);
+  --shadow-key-active: 0 1px 0 rgba(31, 30, 28, 0.08) inset, 0 1px 0 var(--keycap-edge);
+  --shadow-recess: inset 0 2px 5px rgba(31, 30, 28, 0.15), 0 1px 0 rgba(255, 255, 255, 0.72);
+  --shadow-orange: 0 1px 0 rgba(255, 255, 255, 0.32) inset, 0 3px 0 var(--orange-dark), 0 5px 10px rgba(240, 78, 35, 0.28);
+  --shadow-dock: 0 -6px 18px rgba(31, 30, 28, 0.12);
+}
+
+/* Warm matte anodized charcoal (Braun Atelier / Nakamichi Dragon) */
+html[data-theme='dark'] {
+  --desk-bg: #11100E;
+  --desk-grad: radial-gradient(circle at 50% 0%, #1E1B17 0%, #11100E 65%);
+  --desk-dot: rgba(244, 241, 234, 0.036);
+
+  --casing: #1D1C19;
+  --casing-glass: rgba(29, 28, 25, 0.94);
+  --casing-border: #3B3731;
+  --line: #312E29;
+  --line-subtle: #2B2823;
+
+  --keycap: #262420;
+  --keycap-hover: #2E2B26;
+  --keycap-border: #3D3932;
+  --keycap-edge: #141310;
+  --keycap-top: rgba(255, 248, 234, 0.07);
+
+  --tray: #161512;
+  --tray-deep: #11100E;
+  --tray-border: #302D28;
+
+  --input-bg: #181714;
+  --input-border: #433F37;
+
+  --ink: #EFEAE0;
+  --ink-soft: #B8B1A3;
+  --ink-muted: #8C8477;
+
+  --lcd-bg-top: #0B0E0B;
+  --lcd-bg-bot: #111511;
+  --lcd-bezel: #070907;
+  --lcd-rim: rgba(255, 248, 234, 0.09);
+  --lcd-line: #232923;
+  --lcd-text: #D7E4C7;
+  --lcd-soft: #A7B5A0;
+  --lcd-dim: #798775;
+  --lcd-amber: #F5BD4F;
+  --lcd-green: #6CE08D;
+  --lcd-red: #F27065;
+  --led-off-g: #1D251E;
+  --led-off-a: #262218;
+  --led-off-r: #281C1B;
+
+  --orange: #E85B35;
+  --orange-hover: #F26842;
+  --orange-dark: #9D3215;
+  --orange-soft: rgba(232, 91, 53, 0.16);
+  --orange-ink: #FF9C7E;
+  --warn-bg: #2E2119;
+
+  --spotify: #34A165;
+  --spotify-dark: #1F6B41;
+  --spotify-soft: rgba(52, 161, 101, 0.18);
+  --spotify-ink: #79DBA2;
+
+  --yt: #D9534F;
+  --yt-dark: #962E29;
+  --yt-soft: rgba(217, 83, 79, 0.18);
+  --yt-ink: #F59792;
+
+  --mirror: #4F96CE;
+  --mirror-ink: #8EC5F0;
+
+  --active-bg: #E5DFD3;
+  --active-ink: #1B1A17;
+  --active-border: #C4BBA8;
+  --active-edge: #9A9280;
+  --active-top: rgba(255, 255, 255, 0.55);
+
+  --screw-hi: #565148;
+  --screw-mid: #38352F;
+  --screw-lo: #201E1B;
+  --screw-slot: rgba(10, 9, 8, 0.78);
+
+  --label-base: #1D1B17;
+  --label-band: rgba(255, 248, 234, 0.04);
+  --label-tag-bg: rgba(13, 14, 12, 0.88);
+  --label-tag-ink: #EFEAE0;
+  --thumb-bg: #EFEAE0;
+  --backdrop: rgba(8, 8, 7, 0.72);
+
+  --shadow-shell: 0 1px 0 rgba(255, 248, 234, 0.08) inset, 0 -1px 0 rgba(0, 0, 0, 0.5) inset, 0 18px 44px rgba(0, 0, 0, 0.55);
+  --shadow-card: 0 1px 0 var(--keycap-top) inset, 0 3px 0 var(--keycap-edge), 0 8px 18px rgba(0, 0, 0, 0.28);
+  --shadow-key: 0 1px 0 var(--keycap-top) inset, 0 3px 0 var(--keycap-edge), 0 4px 10px rgba(0, 0, 0, 0.3);
+  --shadow-key-active: 0 1px 0 rgba(0, 0, 0, 0.45) inset, 0 1px 0 var(--keycap-edge);
+  --shadow-recess: inset 0 2px 6px rgba(0, 0, 0, 0.52), 0 1px 0 rgba(255, 248, 234, 0.06);
+  --shadow-orange: 0 1px 0 rgba(255, 240, 224, 0.26) inset, 0 3px 0 var(--orange-dark), 0 6px 14px rgba(232, 91, 53, 0.24);
+  --shadow-dock: 0 -8px 24px rgba(0, 0, 0, 0.5);
+}
+
+@layer base {
+  html,
+  body {
+    min-height: 100%;
+    color: var(--ink);
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    background-color: var(--desk-bg);
+    background-image: radial-gradient(var(--desk-dot) 1px, transparent 1px), var(--desk-grad);
+    background-size: 16px 16px, 100% 100%;
+    transition: background-color 200ms ease, color 200ms ease;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 2px solid var(--orange);
+    outline-offset: 2px;
+  }
+}
+
+.tabular-mono {
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.deck-shell {
+  background: var(--casing);
+  border: 1px solid var(--casing-border);
+  box-shadow: var(--shadow-shell);
+}
+
+.deck-card {
+  background: var(--keycap);
+  border: 1px solid var(--keycap-border);
+  box-shadow: var(--shadow-card);
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.deck-card:hover {
+  border-color: var(--casing-border);
+}
+
+.deck-tray {
+  background: var(--tray);
+  border: 1px solid var(--tray-border);
+  box-shadow: var(--shadow-recess);
+}
+
+.deck-lcd {
+  background: linear-gradient(180deg, var(--lcd-bg-top) 0%, var(--lcd-bg-bot) 100%);
+  color: var(--lcd-text);
+  border: 2px solid var(--lcd-bezel);
+  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.58), 0 1px 0 var(--lcd-rim);
+}
+
+.deck-btn {
+  background: var(--keycap);
+  color: var(--ink);
+  border: 1px solid var(--keycap-border);
+  box-shadow: var(--shadow-key);
+  transition: transform 90ms cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 90ms ease, background-color 140ms ease;
+}
+
+.deck-btn:hover:not(:disabled) {
+  background: var(--keycap-hover);
+}
+
+.deck-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: var(--shadow-key-active);
+}
+
+.deck-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.deck-btn-orange {
+  background: var(--orange);
+  color: #FFFBF7;
+  border: 1px solid var(--orange-dark);
+  box-shadow: var(--shadow-orange);
+  transition: transform 90ms cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 90ms ease, background-color 140ms ease;
+}
+
+.deck-btn-orange:hover:not(:disabled) {
+  background: var(--orange-hover);
+}
+
+.deck-btn-orange:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.25) inset, 0 1px 0 var(--orange-dark);
+}
+
+.deck-btn-orange:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.deck-btn-spotify {
+  background: var(--spotify);
+  color: #F6FFF9;
+  border: 1px solid var(--spotify-dark);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.22) inset, 0 3px 0 var(--spotify-dark);
+  transition: transform 90ms cubic-bezier(0.34, 1.56, 0.64, 1), filter 140ms ease;
+}
+
+.deck-btn-spotify:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+
+.deck-btn-spotify:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.25) inset;
+}
+
+.deck-btn-yt {
+  background: var(--yt);
+  color: #FFF7F7;
+  border: 1px solid var(--yt-dark);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.22) inset, 0 3px 0 var(--yt-dark);
+  transition: transform 90ms cubic-bezier(0.34, 1.56, 0.64, 1), filter 140ms ease;
+}
+
+.deck-btn-yt:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+
+.deck-btn-yt:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.25) inset;
+}
+
+.deck-btn-dark {
+  background: var(--active-bg);
+  color: var(--active-ink);
+  border: 1px solid var(--active-border);
+  box-shadow: 0 1px 0 var(--active-top) inset, 0 3px 0 var(--active-edge), 0 4px 8px rgba(0, 0, 0, 0.18);
+  transition: transform 90ms cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 90ms ease;
+}
+
+.deck-btn-dark:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.3) inset, 0 1px 0 var(--active-edge);
+}
+
+.deck-input {
+  background: var(--input-bg);
+  color: var(--ink);
+  border: 1px solid var(--input-border);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.14);
+}
+
+.deck-input::placeholder {
+  color: var(--ink-muted);
+}
+
+.deck-screw {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 35% 35%, var(--screw-hi) 0%, var(--screw-mid) 72%, var(--screw-lo) 100%);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.2), 0 0.5px 1px rgba(0, 0, 0, 0.45);
+  position: relative;
+}
+
+.deck-screw::after {
+  content: '';
+  position: absolute;
+  left: 1.5px;
+  right: 1.5px;
+  top: 3px;
+  height: 1px;
+  background: var(--screw-slot);
+  transform: rotate(-32deg);
+}
+
+/* Tactile rocker switch */
+.rocker-track {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 38px;
+  height: 22px;
+  padding: 2px;
+  border-radius: 9999px;
+  background: var(--tray-deep);
+  border: 1px solid var(--input-border);
+  box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.32);
+  transition: background-color 180ms ease, border-color 180ms ease;
+}
+
+.rocker-track.is-on {
+  background: var(--spotify);
+  border-color: var(--spotify-dark);
+}
+
+.rocker-track.is-warn {
+  background: var(--orange);
+  border-color: var(--orange-dark);
+}
+
+.rocker-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: var(--thumb-bg);
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.32);
+  transform: translateX(0);
+  transition: transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.rocker-track.is-on .rocker-thumb,
+.rocker-track.is-warn .rocker-thumb {
+  transform: translateX(16px);
+}
+
+/* Patch Bay Bridge & Duel Controls */
+.jack-ring {
+  width: 40px;
+  height: 40px;
+  border-radius: 9999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  transition: border-color 260ms ease, background-color 260ms ease, color 260ms ease, box-shadow 260ms ease;
+}
+
+.jack-sp {
+  border: 2px solid var(--spotify);
+  color: var(--lcd-green);
+  background: rgba(52, 161, 101, 0.14);
+}
+
+.jack-yt {
+  border: 2px solid var(--yt);
+  color: var(--lcd-red);
+  background: rgba(217, 83, 79, 0.14);
+}
+
+.is-complete .jack-sp,
+.is-complete .jack-yt {
+  border-color: var(--lcd-green);
+  color: var(--lcd-green);
+  background: rgba(108, 224, 141, 0.16);
+  box-shadow: 0 0 14px rgba(108, 224, 141, 0.28);
+}
+
+.cable-path {
+  fill: none;
+  stroke: var(--lcd-amber);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-dasharray: 8 10;
+  animation: cable-flow 1.2s linear infinite;
+  transition: stroke 320ms ease;
+}
+
+.is-applying .cable-path {
+  stroke: var(--lcd-green);
+  animation-duration: 0.65s;
+}
+
+.is-complete .cable-path {
+  stroke: var(--lcd-green);
+  stroke-dasharray: none;
+  animation: none;
+}
+
+.duel-side {
+  padding: 9px 10px;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1px solid var(--keycap-border);
+  background: var(--keycap);
+  color: var(--ink-soft);
+  transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
+}
+
+.duel-side:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.duel-side.on-sp {
+  background: var(--spotify);
+  border-color: var(--spotify-dark);
+  color: #F6FFF9;
+  box-shadow: 0 0 12px rgba(52, 161, 101, 0.28);
+}
+
+.duel-side.on-yt {
+  background: var(--yt);
+  border-color: var(--yt-dark);
+  color: #FFF7F7;
+  box-shadow: 0 0 12px rgba(217, 83, 79, 0.28);
+}
+
+.duel-tiny {
+  padding: 5px 9px;
+  border-radius: 9999px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  background: var(--tray);
+  border: 1px solid var(--line);
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+}
+
+.duel-tiny:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.duel-tiny.on-del {
+  color: var(--orange-ink);
+  border-color: var(--orange);
+  background: var(--orange-soft);
+}
+
+.duel-tiny.on-skip {
+  color: var(--active-ink);
+  background: var(--active-bg);
+  border-color: transparent;
+}
+
+/* Animations */
+@keyframes reel-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes cable-flow {
+  from { stroke-dashoffset: 36; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes lamp-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+@keyframes deck-enter {
+  from { opacity: 0; transform: translateY(10px) scale(0.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes drawer-in {
+  from { opacity: 0; transform: translateY(-10px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes sheet-in {
+  from { opacity: 0; transform: translateY(24px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes draw-check {
+  from { stroke-dashoffset: 24; }
+  to { stroke-dashoffset: 0; }
+}
+
+.reel-spin {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: reel-spin 2.2s linear infinite;
+}
+
+.reel-idle {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: reel-spin 9s linear infinite;
+  animation-delay: var(--reel-delay, 0s);
+}
+
+.group:hover .reel-idle {
+  animation-duration: 3.2s;
+}
+
+.lamp-pulse {
+  animation: lamp-pulse 1.4s ease-in-out infinite;
+}
+
+.deck-enter {
+  animation: deck-enter 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.drawer-in {
+  animation: drawer-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.check-draw {
+  stroke-dasharray: 24;
+  animation: draw-check 280ms ease forwards;
+}
+
+@media (max-width: 767px) {
+  .drawer-in {
+    animation: sheet-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reel-spin,
+  .reel-idle,
+  .group:hover .reel-idle,
+  .cable-path,
+  .lamp-pulse,
+  .deck-enter,
+  .drawer-in,
+  .check-draw {
+    animation: none !important;
+  }
+  * {
+    transition: none !important;
+  }
+}

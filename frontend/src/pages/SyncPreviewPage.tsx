@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api/client';
+import { DeckIcon, LedProgressBar, StatusLamp } from '../components/DeckUI';
 import type {
   ItemResolutionInput,
   PlaylistLink,
@@ -36,6 +37,7 @@ export default function SyncPreviewPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const startedKeyRef = useRef('');
+  const sawActiveScanRef = useRef(false);
 
   useEffect(() => {
     const key = runId ? `run:${runId}` : `link:${linkId ?? ''}`;
@@ -49,19 +51,20 @@ export default function SyncPreviewPage() {
         api.getYouTubeQuota().then(setQuota).catch(() => {});
         if (runId) {
           const existing = await api.getSyncRun(runId);
+          if (isPreviewActive(existing.status)) sawActiveScanRef.current = true;
           setRun(existing);
           const l = await api.getLink(existing.link_id);
           setLink(l);
         } else if (linkId) {
+          sawActiveScanRef.current = true;
           const l = await api.getLink(linkId);
           setLink(l);
           const queued = await api.previewSync(linkId);
           setRun(queued);
-          // Replace URL so refreshing or navigating back from History tracks the same live job.
           navigate(`/sync-runs/${queued.id}`, { replace: true });
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to start sync preview');
+        setError(err instanceof Error ? err.message : 'Failed to start sync');
       } finally {
         setLoading(false);
       }
@@ -69,11 +72,11 @@ export default function SyncPreviewPage() {
     void load();
   }, [linkId, runId, navigate]);
 
-  // Poll backend while a preview or apply background worker job is active.
   useEffect(() => {
     if (!run || (!isPreviewActive(run.status) && !isApplyActive(run.status))) {
       return;
     }
+    if (isPreviewActive(run.status)) sawActiveScanRef.current = true;
     const timer = window.setInterval(async () => {
       try {
         const refreshed = await api.getSyncRun(run.id);
@@ -87,6 +90,23 @@ export default function SyncPreviewPage() {
     }, 1500);
     return () => window.clearInterval(timer);
   }, [run, link]);
+
+  useEffect(() => {
+    if (
+      !sawActiveScanRef.current ||
+      !run ||
+      !link ||
+      run.status !== 'preview' ||
+      (run.items?.length ?? 0) > 0
+    ) {
+      return;
+    }
+    sawActiveScanRef.current = false;
+    navigate('/', {
+      replace: true,
+      state: { syncedLinkId: link.id, syncedLinkName: link.name },
+    });
+  }, [run, link, navigate]);
 
   const setChoice = (item: SyncRunItem, resolution: string, selectedTargetId?: string) => {
     setResolutions((prev) => ({
@@ -107,7 +127,7 @@ export default function SyncPreviewPage() {
       const queued = await api.applySync(run.id, Object.values(resolutions));
       setRun(queued);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to start apply sync');
+      setError(err instanceof Error ? err.message : 'Apply failed');
     } finally {
       setSubmitting(false);
     }
@@ -119,62 +139,24 @@ export default function SyncPreviewPage() {
       const updated = await api.updateLink(link.id, { keep_updating: !link.keep_updating });
       setLink(updated);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update toggle');
+      setError(err instanceof Error ? err.message : 'Update failed');
     }
   };
 
-  const previewing = isPreviewActive(run?.status);
+  const previewing = loading || isPreviewActive(run?.status);
   const applying = isApplyActive(run?.status);
+  const applied = run?.status === 'applied';
+  const failed = run?.status === 'failed';
   const pct =
     run && run.progress_total > 0
       ? Math.min(100, Math.round((run.progress_current / run.progress_total) * 100))
-      : 10;
-
-  if (loading || previewing) {
-    return (
-      <div className="max-w-xl mx-auto mt-10 rounded-xl border border-slate-800 bg-slate-900/70 p-6 space-y-5">
-        <div className="flex items-start gap-4">
-          <div className="h-9 w-9 shrink-0 rounded-full border-2 border-slate-700 border-t-sky-400 animate-spin" />
-          <div className="space-y-1">
-            <h1 className="text-lg font-semibold text-white">
-              {link ? `Preparing preview: ${link.name}` : 'Preparing sync preview'}
-            </h1>
-            <p className="text-xs text-slate-300">
-              {run?.progress_message || 'Starting background worker...'}
-            </p>
-          </div>
-        </div>
-
-        <div className="space-y-1.5">
-          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
-            <div
-              className="h-full rounded-full bg-sky-500 transition-all duration-500"
-              style={{ width: `${pct}%` }}
-            />
-          </div>
-          {run && run.progress_total > 0 && (
-            <div className="flex justify-between text-xs text-slate-400 font-mono">
-              <span>
-                {run.progress_current} / {run.progress_total}
-              </span>
-              <span>{pct}%</span>
-            </div>
-          )}
-        </div>
-
-        <p className="text-xs text-slate-400 border-t border-slate-800 pt-4">
-          This runs in the background. You can navigate to Dashboard or History, or close this tab and come back anytime.
-        </p>
-      </div>
-    );
-  }
+      : previewing || applying
+        ? 12
+        : applied
+          ? 100
+          : 0;
 
   const items = run?.items ?? [];
-  const estimatedYTCost =
-    run && run.status === 'preview'
-      ? (run.summary.added_to_ytmusic + run.summary.removed_from_ytmusic) * 50 +
-        (link && !link.ytmusic_playlist_id && run.summary.added_to_ytmusic > 0 ? 100 : 0)
-      : 0;
   const conflicts = items.filter((i) => i.action === 'conflict');
   const unmatched = items.filter((i) => i.action === 'unmatched');
   const autoOps = items.filter(
@@ -185,144 +167,256 @@ export default function SyncPreviewPage() {
       i.action === 'remove_from_ytmusic'
   );
 
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <Link to="/" className="text-xs text-slate-400 hover:text-white">
-            Back to Dashboard
-          </Link>
-          <h1 className="text-2xl font-semibold text-white mt-1">
-            {link ? `Sync: ${link.name}` : 'Sync Run'}
-          </h1>
-          {run && (
-            <p className="text-sm text-slate-400 mt-1">
-              Status: <span className="font-medium text-white uppercase">{run.status.replace(/_/g, ' ')}</span>
-            </p>
+  const spDelta = (run?.summary.added_to_spotify ?? 0) + (run?.summary.removed_from_spotify ?? 0);
+  const ytDelta = (run?.summary.added_to_ytmusic ?? 0) + (run?.summary.removed_from_ytmusic ?? 0);
+  const confCount = run?.summary.conflicts ?? 0;
+
+  const estimatedYTCost =
+    run && run.status === 'preview'
+      ? (run.summary.added_to_ytmusic + run.summary.removed_from_ytmusic) * 50 +
+        (link && !link.ytmusic_playlist_id && run.summary.added_to_ytmusic > 0 ? 100 : 0)
+      : 0;
+
+  const bayStateClass = applying ? 'is-applying' : applied ? 'is-complete' : '';
+  const showLed = previewing || applying || applied;
+  const ledColor = previewing ? 'amber' : 'green';
+  const ledLabel = previewing
+    ? run?.progress_message || 'Scanning...'
+    : applying
+      ? run?.progress_message || 'Applying...'
+      : 'Synced';
+
+  const doneCount = applied
+    ? autoOps.length
+    : applying
+      ? Math.floor((pct / 100) * autoOps.length)
+      : 0;
+
+  const isCleanEmpty = !previewing && !applying && !applied && !failed && !error && items.length === 0;
+
+  if (isCleanEmpty) {
+    return (
+      <div className="min-h-[380px] flex items-center justify-center deck-enter">
+        <section className="deck-card rounded-2xl p-6 w-full max-w-sm space-y-5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Link to="/" className="deck-btn rounded-xl p-2 text-ink-soft hover:text-ink shrink-0" aria-label="Back">
+                <DeckIcon name="back" className="h-4 w-4" />
+              </Link>
+              <h1 className="font-display text-xl font-bold text-ink truncate">
+                {link ? link.name : 'Sync'}
+              </h1>
+            </div>
+            <span className="inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 bg-[var(--spotify-soft)] border border-spotify/40 text-spotify-ink tabular-mono text-xs font-semibold shrink-0">
+              <DeckIcon name="check" className="h-3.5 w-3.5" />
+              <span>In sync</span>
+            </span>
+          </div>
+
+          <div className="deck-lcd rounded-xl px-4 py-3.5 flex items-center gap-3">
+            <span className="h-8 w-8 rounded-full border-2 border-lcd-green text-lcd-green bg-[rgba(108,224,141,0.14)] flex items-center justify-center tabular-mono text-[10px] font-bold shrink-0">SP</span>
+            <span className="flex-1 h-0.5 bg-lcd-green shadow-[0_0_8px_var(--lcd-green)]" />
+            <span className="h-7 w-7 rounded-full bg-lcd-green text-[#0D160F] flex items-center justify-center shrink-0">
+              <DeckIcon name="check" className="h-4 w-4" />
+            </span>
+            <span className="flex-1 h-0.5 bg-lcd-green shadow-[0_0_8px_var(--lcd-green)]" />
+            <span className="h-8 w-8 rounded-full border-2 border-lcd-green text-lcd-green bg-[rgba(108,224,141,0.14)] flex items-center justify-center tabular-mono text-[10px] font-bold shrink-0">YT</span>
+          </div>
+
+          {link && (
+            <div className="flex items-center justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  startedKeyRef.current = '';
+                  sawActiveScanRef.current = true;
+                  navigate(`/links/${link.id}/sync`, { replace: true });
+                }}
+                aria-label="Re-scan"
+                title="Re-scan"
+                className="deck-btn rounded-xl p-2 text-ink-soft hover:text-ink"
+              >
+                <DeckIcon name="refresh" className="h-4 w-4" />
+              </button>
+            </div>
           )}
+        </section>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6 deck-enter">
+      {/* Compact Header — Back arrow icon only, no prose */}
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <Link
+            to="/"
+            className="deck-btn rounded-xl p-2 text-ink-soft hover:text-ink shrink-0"
+            aria-label="Back"
+          >
+            <DeckIcon name="back" className="h-4 w-4" />
+          </Link>
+          <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-ink truncate">
+            {link ? link.name : 'Sync'}
+          </h1>
         </div>
 
-        {run && run.status === 'preview' && (
+        {run && run.status === 'preview' && items.length > 0 && (
           <button
+            type="button"
             onClick={() => void apply()}
             disabled={submitting}
-            className="px-4 py-2 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-sm font-medium text-white"
+            className="deck-btn-orange inline-flex items-center gap-1.5 rounded-xl px-4 py-2 font-display text-xs sm:text-sm font-semibold shrink-0"
           >
-            {submitting ? 'Queuing...' : 'Apply Sync'}
+            <DeckIcon name="check" className="h-4 w-4" />
+            <span>{submitting ? '...' : 'Apply Sync'}</span>
           </button>
+        )}
+
+        {applied && (
+          <span className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 bg-[var(--spotify-soft)] border border-spotify/35 text-spotify-ink tabular-mono text-xs font-semibold shrink-0">
+            <StatusLamp tone="green" />
+            <span>Synced</span>
+          </span>
         )}
       </div>
 
       {error && (
-        <div className="rounded-md border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+        <div className="rounded-xl border border-yt/40 bg-[var(--yt-soft)] px-4 py-3 text-sm font-medium text-yt-ink">
           {error}
         </div>
       )}
 
-      {run?.status === 'failed' && run.error_message && (
-        <div className="rounded-md border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+      {failed && run?.error_message && (
+        <div className="rounded-xl border border-yt/40 bg-[var(--yt-soft)] px-4 py-3 text-sm font-medium text-yt-ink">
           {run.error_message}
         </div>
       )}
 
       {quota && estimatedYTCost > quota.remaining && (
-        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
-          Estimated YouTube quota needed: ~{estimatedYTCost.toLocaleString()} units, remaining today:{' '}
-          {quota.remaining.toLocaleString()} / {quota.daily_limit.toLocaleString()}. Resets at{' '}
-          {new Date(quota.resets_at).toLocaleString()}.
+        <div
+          className="rounded-xl border border-orange/45 px-4 py-3 text-xs sm:text-sm text-ink flex items-center gap-2.5 tabular-mono"
+          style={{ background: 'var(--warn-bg)' }}
+        >
+          <DeckIcon name="alert" className="h-4 w-4 text-orange-ink shrink-0" />
+          <span>
+            YT quota: ~{estimatedYTCost.toLocaleString()} needed / {quota.remaining.toLocaleString()} left
+          </span>
         </div>
       )}
 
-      {applying && run && (
-        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-4 space-y-3">
-          <div className="flex items-center gap-3 text-sm text-emerald-100">
-            <div className="h-4 w-4 shrink-0 rounded-full border-2 border-emerald-400/40 border-t-emerald-300 animate-spin" />
-            <span>{run.progress_message || 'Applying sync changes in background...'}</span>
+      {/* Live Patch Bay Bridge — Single persistent node, zero flicker */}
+      <section className={`deck-lcd rounded-2xl p-4 sm:p-5 space-y-3.5 ${bayStateClass}`}>
+        <div className="grid grid-cols-[auto_1fr_auto] items-center gap-3">
+          <div className="flex flex-col items-center gap-1 min-w-[58px]">
+            <span className="jack-ring jack-sp tabular-mono">
+              {previewing ? '..' : `+${run?.summary.added_to_spotify ?? 0}`}
+            </span>
+            <span className="tabular-mono text-[9.5px] tracking-wider text-lcd-dim">SP</span>
           </div>
-          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-900/70">
-            <div
-              className="h-full rounded-full bg-emerald-400 transition-all duration-500"
-              style={{ width: `${pct}%` }}
-            />
-          </div>
-          <p className="text-xs text-emerald-200/80">
-            Running in the background — you can freely navigate away or close this tab and check progress in History.
-          </p>
-        </div>
-      )}
 
-      {run && run.status === 'applied' && link?.is_public_mirror && (
-        <div className="rounded-lg border border-sky-500/40 bg-sky-500/10 p-4 flex flex-wrap items-center justify-between gap-4">
-          <div className="text-sm text-sky-100">
-            First sync complete. Keep updating this public mirror one-way on future syncs?
+          <div className="grid gap-2 min-w-0">
+            <svg viewBox="0 0 180 26" className="w-full h-6" aria-hidden="true">
+              <path className="cable-path" d="M4,13 C56,2 124,24 176,13" />
+            </svg>
+            {(spDelta > 0 || ytDelta > 0 || confCount > 0) && (
+              <div className="h-1.5 rounded-full bg-[var(--lcd-line)] flex overflow-hidden" aria-hidden="true">
+                {spDelta > 0 && <span style={{ flex: spDelta, background: 'var(--spotify)' }} />}
+                {confCount > 0 && <span style={{ flex: confCount, background: 'var(--orange)' }} />}
+                {ytDelta > 0 && <span style={{ flex: ytDelta, background: 'var(--yt)' }} />}
+              </div>
+            )}
           </div>
+
+          <div className="flex flex-col items-center gap-1 min-w-[58px]">
+            <span className="jack-ring jack-yt tabular-mono">
+              {previewing ? '..' : `+${run?.summary.added_to_ytmusic ?? 0}`}
+            </span>
+            <span className="tabular-mono text-[9.5px] tracking-wider text-lcd-dim">YT</span>
+          </div>
+        </div>
+
+        {showLed && (
+          <div className="pt-3 border-t border-[var(--lcd-line)] space-y-2">
+            <div className="flex items-center justify-between gap-2 tabular-mono text-[11px]">
+              <span className={`inline-flex items-center gap-2 font-semibold truncate ${ledColor === 'green' ? 'text-lcd-green' : 'text-lcd-amber'}`}>
+                <StatusLamp tone={ledColor} pulse={!applied} />
+                <span className="truncate">{ledLabel}</span>
+              </span>
+              <span className="text-lcd-text font-semibold shrink-0">{pct}%</span>
+            </div>
+            <LedProgressBar pct={pct} tone={ledColor} />
+          </div>
+        )}
+      </section>
+
+      {applied && link?.is_public_mirror && (
+        <div className="deck-card rounded-xl px-4 py-3 flex items-center justify-between gap-3">
+          <span className="text-sm font-semibold text-ink">Keep updating?</span>
           <button
+            type="button"
             onClick={() => void toggleKeepUpdating()}
-            className={`px-3 py-1.5 rounded text-xs font-medium border ${
-              link.keep_updating
-                ? 'bg-emerald-600 border-emerald-500 text-white'
-                : 'bg-slate-800 border-slate-700 text-slate-200'
+            className={`rounded-lg px-3.5 py-1.5 text-xs tabular-mono font-semibold uppercase border transition ${
+              link.keep_updating ? 'deck-btn-spotify' : 'deck-btn'
             }`}
           >
-            Keep updating: {link.keep_updating ? 'YES (mirror one-way)' : 'NO (paused)'}
+            {link.keep_updating ? 'ON' : 'OFF'}
           </button>
         </div>
       )}
 
-      {run && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
-          <div className="rounded border border-slate-800 bg-slate-900/60 p-3">
-            <div className="text-xs text-slate-400">Add to Spotify</div>
-            <div className="text-xl font-semibold text-white">{run.summary.added_to_spotify}</div>
-          </div>
-          <div className="rounded border border-slate-800 bg-slate-900/60 p-3">
-            <div className="text-xs text-slate-400">Add to YT Music</div>
-            <div className="text-xl font-semibold text-white">{run.summary.added_to_ytmusic}</div>
-          </div>
-          <div className="rounded border border-slate-800 bg-slate-900/60 p-3">
-            <div className="text-xs text-slate-400">Conflicts</div>
-            <div className="text-xl font-semibold text-amber-300">{run.summary.conflicts}</div>
-          </div>
-          <div className="rounded border border-slate-800 bg-slate-900/60 p-3">
-            <div className="text-xs text-slate-400">Needs Review</div>
-            <div className="text-xl font-semibold text-sky-300">{run.summary.unmatched}</div>
-          </div>
-        </div>
-      )}
-
-      {items.length === 0 && !error && run?.status !== 'failed' && (
-        <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-6 text-sm text-slate-400">
-          Everything is already in sync (no changes needed).
-        </div>
-      )}
-
+      {/* Conflicts — Duel rows, zero heavy boxes */}
       {conflicts.length > 0 && (
-        <section className="space-y-3">
-          <h2 className="text-lg font-medium text-amber-300">Conflicts (Decision Required)</h2>
-          <div className="space-y-3">
+        <section>
+          <h2 className="tabular-mono text-[10px] uppercase tracking-[0.14em] text-orange-ink font-bold mb-1">
+            Conflicts
+          </h2>
+          <div className="divide-y divide-[var(--line)]">
             {conflicts.map((item) => {
               const current = resolutions[item.id]?.resolution ?? item.resolution;
+              const disabled = run?.status !== 'preview';
               return (
-                <div key={item.id} className="rounded-lg border border-amber-500/30 bg-slate-900/60 p-4 space-y-3">
-                  <div className="text-sm">
-                    <span className="font-medium text-white">{item.source_track.title}</span>{' '}
-                    <span className="text-slate-400">by {item.source_track.artists.join(', ')}</span>
+                <div key={item.id} className="py-4 space-y-2.5">
+                  <div className="text-center text-sm">
+                    <span className="font-semibold text-ink">{item.source_track.title}</span>{' '}
+                    <span className="text-ink-soft">{item.source_track.artists.join(', ')}</span>
                   </div>
-                  <div className="flex flex-wrap gap-2 text-xs">
-                    {(['keep_spotify', 'keep_ytmusic', 'delete_both', 'skipped'] as const).map((choice) => (
+                  <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => setChoice(item, 'keep_spotify')}
+                      className={`duel-side ${current === 'keep_spotify' ? 'on-sp' : ''}`}
+                    >
+                      Spotify
+                    </button>
+                    <div className="flex gap-1 tabular-mono">
                       <button
-                        key={choice}
-                        disabled={run?.status !== 'preview'}
-                        onClick={() => setChoice(item, choice)}
-                        className={`px-3 py-1.5 rounded border ${
-                          current === choice
-                            ? 'border-amber-400 bg-amber-500/20 text-amber-100'
-                            : 'border-slate-700 bg-slate-800 text-slate-300'
-                        }`}
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => setChoice(item, 'delete_both')}
+                        className={`duel-tiny ${current === 'delete_both' ? 'on-del' : ''}`}
                       >
-                        {choice.replace(/_/g, ' ')}
+                        Del
                       </button>
-                    ))}
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => setChoice(item, 'skipped')}
+                        className={`duel-tiny ${current === 'skipped' ? 'on-skip' : ''}`}
+                      >
+                        Skip
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => setChoice(item, 'keep_ytmusic')}
+                      className={`duel-side ${current === 'keep_ytmusic' ? 'on-yt' : ''}`}
+                    >
+                      YT Music
+                    </button>
                   </div>
                 </div>
               );
@@ -331,47 +425,49 @@ export default function SyncPreviewPage() {
         </section>
       )}
 
+      {/* Manual Match */}
       {unmatched.length > 0 && (
-        <section className="space-y-3">
-          <h2 className="text-lg font-medium text-sky-300">Needs Manual Match</h2>
-          <div className="space-y-3">
+        <section>
+          <h2 className="tabular-mono text-[10px] uppercase tracking-[0.14em] text-mirror-ink font-bold mb-1">
+            Match
+          </h2>
+          <div className="divide-y divide-[var(--line)]">
             {unmatched.map((item) => {
               const selected = resolutions[item.id]?.selected_target_id ?? item.selected_target_id ?? '';
               const isSkipped = (resolutions[item.id]?.resolution ?? item.resolution) === 'skipped';
               return (
-                <div key={item.id} className="rounded-lg border border-sky-500/30 bg-slate-900/60 p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-2 text-sm">
-                    <div>
-                      <span className="font-medium text-white">{item.source_track.title}</span>{' '}
-                      <span className="text-slate-400">
-                        by {item.source_track.artists.join(', ')} ({formatDuration(item.source_track.duration_ms)})
+                <div key={item.id} className="py-3.5 space-y-2">
+                  <div className="flex items-baseline justify-between gap-2 text-sm">
+                    <div className="min-w-0 truncate">
+                      <span className="font-semibold text-ink">{item.source_track.title}</span>{' '}
+                      <span className="text-ink-soft">
+                        {item.source_track.artists.join(', ')}{' '}
+                        <span className="tabular-mono text-xs text-ink-muted">
+                          {formatDuration(item.source_track.duration_ms)}
+                        </span>
                       </span>
                     </div>
-                    <span className="text-xs text-slate-400">
-                      {item.source_platform} to {item.target_platform}
+                    <span className="tabular-mono text-[10px] uppercase text-ink-muted shrink-0">
+                      {item.source_platform === 'spotify' ? 'SP' : 'YT'} -&gt;{' '}
+                      {item.target_platform === 'spotify' ? 'SP' : 'YT'}
                     </span>
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    <select
-                      disabled={run?.status !== 'preview'}
-                      value={isSkipped ? '__skip__' : selected}
-                      onChange={(e) => {
-                        if (e.target.value === '__skip__') {
-                          setChoice(item, 'skipped', '');
-                        } else {
-                          setChoice(item, 'selected', e.target.value);
-                        }
-                      }}
-                      className="flex-1 min-w-[260px] rounded bg-slate-950 border border-slate-700 px-3 py-2 text-xs"
-                    >
-                      <option value="__skip__">Skip this track</option>
-                      {item.candidates.map((cand) => (
-                        <option key={cand.id} value={cand.id}>
-                          {cand.title} - {cand.artists.join(', ')} ({formatDuration(cand.duration_ms)})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  <select
+                    disabled={run?.status !== 'preview'}
+                    value={isSkipped ? '__skip__' : selected}
+                    onChange={(e) => {
+                      if (e.target.value === '__skip__') setChoice(item, 'skipped', '');
+                      else setChoice(item, 'selected', e.target.value);
+                    }}
+                    className="deck-input w-full rounded-lg px-3 py-2 text-xs font-medium"
+                  >
+                    <option value="__skip__">Skip</option>
+                    {item.candidates.map((cand) => (
+                      <option key={cand.id} value={cand.id}>
+                        {cand.title} - {cand.artists.join(', ')} ({formatDuration(cand.duration_ms)})
+                      </option>
+                    ))}
+                  </select>
                 </div>
               );
             })}
@@ -379,32 +475,55 @@ export default function SyncPreviewPage() {
         </section>
       )}
 
+      {/* Automatic Changes */}
       {autoOps.length > 0 && (
-        <section className="space-y-3">
-          <h2 className="text-lg font-medium text-white">Planned Automatic Changes</h2>
-          <div className="rounded-lg border border-slate-800 divide-y divide-slate-800 bg-slate-900/40">
-            {autoOps.map((item) => (
-              <div key={item.id} className="p-3 flex flex-wrap items-center justify-between gap-2 text-sm">
-                <div>
-                  <span className="font-medium text-white">{item.source_track.title}</span>{' '}
-                  <span className="text-slate-400">by {item.source_track.artists.join(', ')}</span>
+        <section>
+          <h2 className="tabular-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted font-bold mb-1">
+            Changes
+          </h2>
+          <div className="divide-y divide-[var(--line-subtle)]">
+            {autoOps.map((item, idx) => {
+              const isRemove = item.action.startsWith('remove_');
+              const toSpotify = item.action.endsWith('spotify');
+              const isDone = idx < doneCount;
+              const dotColor = isDone
+                ? 'var(--lcd-green)'
+                : isRemove
+                  ? 'var(--yt)'
+                  : toSpotify
+                    ? 'var(--spotify)'
+                    : 'var(--orange)';
+              return (
+                <div key={item.id} className="py-2.5 flex items-center justify-between gap-3 text-sm">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="h-2 w-2 rounded-full shrink-0 transition-colors duration-200"
+                      style={{
+                        backgroundColor: dotColor,
+                        boxShadow: isDone ? '0 0 6px var(--lcd-green)' : undefined,
+                      }}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">
+                      <span className="font-semibold text-ink">{item.source_track.title}</span>{' '}
+                      <span className="text-ink-soft">{item.source_track.artists.join(', ')}</span>
+                    </span>
+                  </div>
+                  <div className="tabular-mono text-[10.5px] text-ink-muted shrink-0 flex items-center gap-2">
+                    {isDone ? (
+                      <span className="text-spotify-ink">
+                        <DeckIcon name="check" className="h-4 w-4" />
+                      </span>
+                    ) : (
+                      <span>
+                        {isRemove ? '-' : '+'} {toSpotify ? 'SP' : 'YT'}
+                        {item.confidence > 0 ? ` · ${Math.round(item.confidence * 100)}%` : ''}
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <div className="flex items-center gap-3 text-xs">
-                  {item.confidence > 0 && (
-                    <span className="text-slate-400">{Math.round(item.confidence * 100)}% match</span>
-                  )}
-                  <span
-                    className={`px-2 py-0.5 rounded border ${
-                      item.action.startsWith('add_')
-                        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                        : 'border-red-500/30 bg-red-500/10 text-red-300'
-                    }`}
-                  >
-                    {item.action.replace(/_/g, ' ')}
-                  </span>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}
