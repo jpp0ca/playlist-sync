@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
-import { CassetteLabel, DeckIcon, QuotaVuMeter, StatusLamp } from '../components/DeckUI';
+import {
+  ACTIVE_SYNC_STATUSES,
+  CassetteLabel,
+  CassetteSkeleton,
+  DeckIcon,
+  hasPendingOps,
+  latestRunByLink,
+  QuotaVuMeter,
+  StatusLamp,
+} from '../components/DeckUI';
 import RepairControl from '../components/RepairControl';
 import type {
   CredentialStatus,
@@ -10,47 +19,41 @@ import type {
   Playlist,
   PlaylistLink,
   SyncDirection,
+  SyncRun,
   YouTubeQuotaStatus,
 } from '../api/types';
 
 type FilterKind = 'all' | 'two_way' | 'one_way' | 'mirror';
 type DrawerTab = 'owned' | 'mirror';
 
-const SYNCED_CACHE_KEY = 'playlist_sync_clean_ids';
-
-function readSyncedIds(): Set<string> {
-  try {
-    const raw = window.sessionStorage.getItem(SYNCED_CACHE_KEY);
-    if (!raw) return new Set();
-    return new Set(JSON.parse(raw) as string[]);
-  } catch {
-    return new Set();
-  }
+interface DeckCache {
+  statuses: CredentialStatus[];
+  links: PlaylistLink[];
+  runs: SyncRun[];
+  quota: YouTubeQuotaStatus | null;
+  spPlaylists: Playlist[];
+  ytPlaylists: Playlist[];
 }
 
-function writeSyncedIds(ids: Set<string>): void {
-  try {
-    window.sessionStorage.setItem(SYNCED_CACHE_KEY, JSON.stringify([...ids]));
-  } catch {
-    // ignore storage errors
-  }
-}
+// In-memory cache so navigating back to Deck never flashes empty cards.
+let deckCache: DeckCache | null = null;
 
 export default function DashboardPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const [statuses, setStatuses] = useState<CredentialStatus[]>([]);
-  const [links, setLinks] = useState<PlaylistLink[]>([]);
-  const [spPlaylists, setSpPlaylists] = useState<Playlist[]>([]);
-  const [ytPlaylists, setYtPlaylists] = useState<Playlist[]>([]);
-  const [quota, setQuota] = useState<YouTubeQuotaStatus | null>(null);
+  const [statuses, setStatuses] = useState<CredentialStatus[]>(() => deckCache?.statuses ?? []);
+  const [links, setLinks] = useState<PlaylistLink[]>(() => deckCache?.links ?? []);
+  const [runs, setRuns] = useState<SyncRun[]>(() => deckCache?.runs ?? []);
+  const [spPlaylists, setSpPlaylists] = useState<Playlist[]>(() => deckCache?.spPlaylists ?? []);
+  const [ytPlaylists, setYtPlaylists] = useState<Playlist[]>(() => deckCache?.ytPlaylists ?? []);
+  const [quota, setQuota] = useState<YouTubeQuotaStatus | null>(() => deckCache?.quota ?? null);
+  const [loading, setLoading] = useState(() => deckCache === null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState<FilterKind>('all');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('owned');
   const [confirmUnlinkId, setConfirmUnlinkId] = useState<string | null>(null);
-  const [syncedIds, setSyncedIds] = useState<Set<string>>(() => readSyncedIds());
   const [justSyncedName, setJustSyncedName] = useState('');
   const didInitialLoad = useRef(false);
 
@@ -65,57 +68,87 @@ export default function DashboardPage() {
   const [mirrorSource, setMirrorSource] = useState('');
   const [mirrorName, setMirrorName] = useState('');
 
-  const load = async () => {
+  const updateCache = (patch: Partial<DeckCache>) => {
+    deckCache = {
+      statuses: patch.statuses ?? deckCache?.statuses ?? statuses,
+      links: patch.links ?? deckCache?.links ?? links,
+      runs: patch.runs ?? deckCache?.runs ?? runs,
+      quota: patch.quota !== undefined ? patch.quota : (deckCache?.quota ?? quota),
+      spPlaylists: patch.spPlaylists ?? deckCache?.spPlaylists ?? spPlaylists,
+      ytPlaylists: patch.ytPlaylists ?? deckCache?.ytPlaylists ?? ytPlaylists,
+    };
+  };
+
+  const load = async (fetchPlaylists = true) => {
     setError('');
     try {
-      const [st, l, q] = await Promise.all([
+      const [st, l, r, q] = await Promise.all([
         api.getAuthStatus(),
         api.listLinks(),
+        api.listSyncRuns().catch(() => [] as SyncRun[]),
         api.getYouTubeQuota().catch(() => null),
       ]);
       setStatuses(st);
       setLinks(l);
+      setRuns(r);
       if (q) setQuota(q);
-      const spConnected = st.find((x) => x.platform === 'spotify')?.connected;
-      const ytConnected = st.find((x) => x.platform === 'ytmusic')?.connected;
-      if (spConnected) api.listPlaylists('spotify').then(setSpPlaylists).catch(() => {});
-      if (ytConnected) api.listPlaylists('ytmusic').then(setYtPlaylists).catch(() => {});
+      updateCache({ statuses: st, links: l, runs: r, quota: q ?? quota });
+
+      if (fetchPlaylists) {
+        const spConnected = st.find((x) => x.platform === 'spotify')?.connected;
+        const ytConnected = st.find((x) => x.platform === 'ytmusic')?.connected;
+        if (spConnected && (deckCache?.spPlaylists.length ?? 0) === 0) {
+          api.listPlaylists('spotify').then((list) => {
+            setSpPlaylists(list);
+            updateCache({ spPlaylists: list });
+          }).catch(() => {});
+        }
+        if (ytConnected && (deckCache?.ytPlaylists.length ?? 0) === 0) {
+          api.listPlaylists('ytmusic').then((list) => {
+            setYtPlaylists(list);
+            updateCache({ ytPlaylists: list });
+          }).catch(() => {});
+        }
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load');
+    } finally {
+      setLoading(false);
     }
   };
 
   useEffect(() => {
     if (didInitialLoad.current) return;
     didInitialLoad.current = true;
-    void load();
+    void load(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
-    const state = location.state as { syncedLinkId?: string; syncedLinkName?: string } | null;
-    if (!state?.syncedLinkId) return;
-    setSyncedIds((prev) => {
-      const next = new Set(prev);
-      next.add(state.syncedLinkId!);
-      writeSyncedIds(next);
-      return next;
-    });
-    if (state.syncedLinkName) setJustSyncedName(state.syncedLinkName);
+    const state = location.state as { syncedLinkName?: string } | null;
+    if (!state?.syncedLinkName) return;
+    setJustSyncedName(state.syncedLinkName);
     navigate(location.pathname, { replace: true, state: null });
   }, [location.state, location.pathname, navigate]);
 
-  const rescanLink = (id: string) => {
-    setSyncedIds((prev) => {
-      const next = new Set(prev);
-      next.delete(id);
-      writeSyncedIds(next);
-      return next;
-    });
-    navigate(`/links/${id}/sync`);
-  };
+  const hasActiveRun = runs.some((r) => ACTIVE_SYNC_STATUSES.has(r.status));
+
+  // Refresh sync run statuses silently while any background job is running.
+  useEffect(() => {
+    if (!hasActiveRun) return;
+    const id = window.setInterval(() => {
+      api.listSyncRuns().then((next) => {
+        setRuns(next);
+        updateCache({ runs: next });
+      }).catch(() => {});
+    }, 2500);
+    return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasActiveRun]);
 
   const spConnected = statuses.find((x) => x.platform === 'spotify')?.connected ?? false;
   const ytConnected = statuses.find((x) => x.platform === 'ytmusic')?.connected ?? false;
+  const latestMap = latestRunByLink(runs);
 
   const filteredLinks = links.filter((link) => {
     if (filter === 'all') return true;
@@ -129,7 +162,7 @@ export default function DashboardPage() {
     setBusy(true);
     setError('');
     try {
-      await api.createLink({
+      const created = await api.createLink({
         name: linkName || undefined,
         spotify_playlist_id: spID || undefined,
         ytmusic_playlist_id: ytID || undefined,
@@ -142,7 +175,10 @@ export default function DashboardPage() {
       setYtID('');
       setCreateOn('');
       setDrawerOpen(false);
-      await load();
+      const nextLinks = [created, ...links];
+      setLinks(nextLinks);
+      updateCache({ links: nextLinks });
+      navigate(`/links/${created.id}/sync`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create link');
     } finally {
@@ -163,6 +199,9 @@ export default function DashboardPage() {
       setMirrorSource('');
       setMirrorName('');
       setDrawerOpen(false);
+      const nextLinks = [created, ...links];
+      setLinks(nextLinks);
+      updateCache({ links: nextLinks });
       navigate(`/links/${created.id}/sync`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to mirror');
@@ -175,7 +214,9 @@ export default function DashboardPage() {
     setError('');
     try {
       const updated = await api.updateLink(link.id, { keep_updating: !link.keep_updating });
-      setLinks((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
+      const nextLinks = links.map((l) => (l.id === updated.id ? updated : l));
+      setLinks(nextLinks);
+      updateCache({ links: nextLinks });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Update failed');
     }
@@ -186,7 +227,9 @@ export default function DashboardPage() {
     const next: DeletionMode = link.deletion_mode === 'additive_only' ? 'mirror_deletions' : 'additive_only';
     try {
       const updated = await api.updateLink(link.id, { deletion_mode: next });
-      setLinks((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
+      const nextLinks = links.map((l) => (l.id === updated.id ? updated : l));
+      setLinks(nextLinks);
+      updateCache({ links: nextLinks });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Update failed');
     }
@@ -196,7 +239,9 @@ export default function DashboardPage() {
     setError('');
     try {
       await api.deleteLink(id);
-      setLinks((prev) => prev.filter((l) => l.id !== id));
+      const nextLinks = links.filter((l) => l.id !== id);
+      setLinks(nextLinks);
+      updateCache({ links: nextLinks });
       setConfirmUnlinkId(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Delete failed');
@@ -210,11 +255,11 @@ export default function DashboardPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3 text-[11px] tabular-mono">
             <span className="inline-flex items-center gap-1.5 text-lcd-text">
-              <StatusLamp tone={spConnected ? 'green' : 'dim'} />
+              <StatusLamp tone={loading ? 'dim' : spConnected ? 'green' : 'dim'} />
               <span>SP</span>
             </span>
             <span className="inline-flex items-center gap-1.5 text-lcd-text">
-              <StatusLamp tone={ytConnected ? 'green' : 'dim'} />
+              <StatusLamp tone={loading ? 'dim' : ytConnected ? 'green' : 'dim'} />
               <span>YT</span>
             </span>
             {justSyncedName && (
@@ -223,7 +268,7 @@ export default function DashboardPage() {
                 <span className="truncate">{justSyncedName}</span>
               </span>
             )}
-            {(!spConnected || !ytConnected) && (
+            {!loading && (!spConnected || !ytConnected) && (
               <Link to="/settings" className="text-lcd-amber hover:underline">
                 Connect
               </Link>
@@ -244,7 +289,16 @@ export default function DashboardPage() {
         </div>
 
         <div className="md:border-l md:border-[var(--lcd-line)] md:pl-5">
-          {quota ? <QuotaVuMeter quota={quota} /> : <div className="tabular-mono text-[11px] text-lcd-dim">YT Quota --</div>}
+          {loading ? (
+            <div className="space-y-2" aria-hidden="true">
+              <div className="h-3 w-28 rounded bg-[#232923]" />
+              <div className="h-2.5 w-full rounded bg-[#232923]" />
+            </div>
+          ) : quota ? (
+            <QuotaVuMeter quota={quota} />
+          ) : (
+            <div className="tabular-mono text-[11px] text-lcd-dim">YT Quota --</div>
+          )}
         </div>
       </section>
 
@@ -280,8 +334,14 @@ export default function DashboardPage() {
         ))}
       </div>
 
-      {/* Cassette Grid */}
-      {filteredLinks.length === 0 ? (
+      {/* Cassette Grid / Skeleton Loading */}
+      {loading ? (
+        <div className="grid gap-4 md:grid-cols-2" aria-label="Loading playlists">
+          <CassetteSkeleton />
+          <CassetteSkeleton />
+          <CassetteSkeleton />
+        </div>
+      ) : filteredLinks.length === 0 ? (
         <div className="deck-card rounded-2xl p-8 text-center space-y-3">
           <p className="font-display text-base font-semibold text-ink">No tapes</p>
           {links.length === 0 && (
@@ -300,7 +360,13 @@ export default function DashboardPage() {
           {filteredLinks.map((link, idx) => {
             const confirming = confirmUnlinkId === link.id;
             const pendingTarget = !link.spotify_playlist_id || !link.ytmusic_playlist_id;
-            const isSynced = syncedIds.has(link.id);
+            const latest = latestMap.get(link.id);
+            const isActive = latest ? ACTIVE_SYNC_STATUSES.has(latest.status) : false;
+            const hasPendingReview = latest && latest.status === 'preview' && hasPendingOps(latest);
+            const isSynced =
+              latest && (latest.status === 'applied' || (latest.status === 'preview' && !hasPendingOps(latest)));
+            const isFailed = latest?.status === 'failed';
+
             return (
               <article
                 key={link.id}
@@ -308,7 +374,7 @@ export default function DashboardPage() {
                   isSynced ? 'border-spotify shadow-[0_0_0_1px_var(--spotify),0_0_20px_rgba(52,161,101,0.16)]' : ''
                 }`}
               >
-                <CassetteLabel link={link} phase={idx} />
+                <CassetteLabel link={link} spinning={isActive} phase={idx} />
 
                 <div className="space-y-1">
                   <div className="flex items-start justify-between gap-2">
@@ -387,31 +453,67 @@ export default function DashboardPage() {
                       </button>
                     )}
 
-                    {isSynced ? (
-                      <div className="inline-flex items-center gap-1.5">
-                        <span className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 bg-[var(--spotify-soft)] border border-spotify/40 text-spotify-ink tabular-mono text-xs font-semibold">
-                          <DeckIcon name="check" className="h-3.5 w-3.5" />
-                          <span>In sync</span>
+                    {isActive && latest ? (
+                      <Link
+                        to={`/sync-runs/${latest.id}`}
+                        className="deck-lcd inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 tabular-mono text-xs font-semibold text-lcd-amber"
+                      >
+                        <StatusLamp tone="amber" pulse />
+                        <span>
+                          {latest.progress_total > 0
+                            ? `${latest.progress_current}/${latest.progress_total}`
+                            : 'Syncing'}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => rescanLink(link.id)}
+                      </Link>
+                    ) : hasPendingReview && latest ? (
+                      <div className="inline-flex items-center gap-1.5">
+                        <Link
+                          to={`/sync-runs/${latest.id}`}
+                          className="deck-btn-orange inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 font-display text-xs font-semibold"
+                        >
+                          <span>Review</span>
+                          <DeckIcon name="arrow" className="h-3.5 w-3.5" />
+                        </Link>
+                        <Link
+                          to={`/links/${link.id}/sync`}
                           aria-label={`Re-scan ${link.name}`}
                           title="Re-scan"
                           className="deck-btn rounded-xl p-2 text-ink-soft hover:text-ink group/refresh"
                         >
                           <DeckIcon name="refresh" className="h-3.5 w-3.5 transition-transform duration-300 group-hover/refresh:rotate-180" />
-                        </button>
+                        </Link>
                       </div>
+                    ) : isSynced ? (
+                      <div className="inline-flex items-center gap-1.5">
+                        <span className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 bg-[var(--spotify-soft)] border border-spotify/40 text-spotify-ink tabular-mono text-xs font-semibold">
+                          <DeckIcon name="check" className="h-3.5 w-3.5" />
+                          <span>In sync</span>
+                        </span>
+                        <Link
+                          to={`/links/${link.id}/sync`}
+                          aria-label={`Re-scan ${link.name}`}
+                          title="Re-scan"
+                          className="deck-btn rounded-xl p-2 text-ink-soft hover:text-ink group/refresh"
+                        >
+                          <DeckIcon name="refresh" className="h-3.5 w-3.5 transition-transform duration-300 group-hover/refresh:rotate-180" />
+                        </Link>
+                      </div>
+                    ) : isFailed ? (
+                      <Link
+                        to={`/links/${link.id}/sync`}
+                        className="deck-btn-yt inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 font-display text-xs font-semibold"
+                      >
+                        <DeckIcon name="refresh" className="h-3.5 w-3.5" />
+                        <span>Retry</span>
+                      </Link>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => rescanLink(link.id)}
+                      <Link
+                        to={`/links/${link.id}/sync`}
                         className="deck-btn-orange inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 font-display text-xs font-semibold"
                       >
                         <span>Preview</span>
                         <DeckIcon name="arrow" className="h-3.5 w-3.5" />
-                      </button>
+                      </Link>
                     )}
                   </div>
                 </div>
@@ -554,7 +656,7 @@ export default function DashboardPage() {
                   disabled={busy}
                   className="deck-btn-orange w-full rounded-xl py-2.5 font-display text-sm font-semibold"
                 >
-                  {busy ? 'Creating...' : 'Create Link'}
+                  {busy ? 'Creating...' : 'Create & Preview'}
                 </button>
               </form>
             ) : (

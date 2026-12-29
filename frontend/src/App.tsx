@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useState } from 'react';
-import { Link, NavLink, Route, Routes } from 'react-router-dom';
+import { Link, NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import { api, API_BASE_URL, getStoredApiKey, onUnauthorized, setStoredApiKey } from './api/client';
 import type { SyncRun } from './api/types';
 import { CassetteMark, DeckIcon, StatusLamp, ThemeToggle, useTheme } from './components/DeckUI';
@@ -21,12 +21,17 @@ const mobileNavClass = ({ isActive }: { isActive: boolean }) =>
   }`;
 
 export default function App() {
+  const { pathname } = useLocation();
   const [themePref, setThemePref] = useTheme();
   const [activeRuns, setActiveRuns] = useState<SyncRun[]>([]);
   const [locked, setLocked] = useState(false);
   const [keyInput, setKeyInput] = useState(() => getStoredApiKey());
   const [keyError, setKeyError] = useState('');
   const [unlocking, setUnlocking] = useState(false);
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
 
   useEffect(() => {
     onUnauthorized(() => setLocked(true));
