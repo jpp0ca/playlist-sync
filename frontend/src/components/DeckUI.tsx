@@ -1,5 +1,54 @@
 import { useEffect, useState } from 'react';
-import type { PlaylistLink, YouTubeQuotaStatus } from '../api/types';
+import type { PlaylistLink, SyncRun, YouTubeQuotaStatus } from '../api/types';
+
+export const ACTIVE_SYNC_STATUSES = new Set([
+  'preview_queued',
+  'preview_running',
+  'apply_queued',
+  'applying',
+]);
+
+export function hasPendingOps(run: SyncRun): boolean {
+  const s = run.summary;
+  const total =
+    s.added_to_spotify +
+    s.removed_from_spotify +
+    s.added_to_ytmusic +
+    s.removed_from_ytmusic +
+    s.conflicts +
+    s.unmatched;
+  return total > 0 || (run.items?.length ?? 0) > 0;
+}
+
+export function latestRunByLink(runs: SyncRun[]): Map<string, SyncRun> {
+  const map = new Map<string, SyncRun>();
+  for (const run of runs) {
+    const existing = map.get(run.link_id);
+    if (!existing || new Date(run.created_at).getTime() > new Date(existing.created_at).getTime()) {
+      map.set(run.link_id, run);
+    }
+  }
+  return map;
+}
+
+export function CassetteSkeleton() {
+  return (
+    <div className="deck-card rounded-2xl p-3.5 sm:p-4 flex flex-col gap-3" aria-hidden="true">
+      <div className="skeleton h-[76px] w-full rounded-lg" />
+      <div className="space-y-2">
+        <div className="skeleton h-5 w-2/3 rounded-md" />
+        <div className="skeleton h-3 w-1/2 rounded-md" />
+      </div>
+      <div className="flex items-center justify-between gap-3 pt-1">
+        <div className="skeleton h-6 w-28 rounded-full" />
+        <div className="skeleton h-8 w-24 rounded-xl" />
+      </div>
+      <div className="pt-2.5 border-t border-[var(--line-subtle)]">
+        <div className="skeleton h-3.5 w-16 rounded-md" />
+      </div>
+    </div>
+  );
+}
 
 export type ThemePref = 'light' | 'system' | 'dark';
 
@@ -289,6 +338,7 @@ export function LedProgressBar({
 export function DeckIcon({
   name,
   className = 'h-4 w-4',
+  draw = false,
 }: {
   name:
     | 'deck'
@@ -305,6 +355,7 @@ export function DeckIcon({
     | 'external'
     | 'alert';
   className?: string;
+  draw?: boolean;
 }) {
   switch (name) {
     case 'deck':
@@ -365,7 +416,7 @@ export function DeckIcon({
     case 'check':
       return (
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-          <path className="check-draw" d="M5 12.5l4.5 4.5L19 7.5" />
+          <path className={draw ? 'check-draw' : undefined} d="M5 12.5l4.5 4.5L19 7.5" />
         </svg>
       );
     case 'refresh':

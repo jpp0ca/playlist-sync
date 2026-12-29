@@ -20,8 +20,11 @@ function statusPillClass(status: string) {
   return 'border-[var(--line)] bg-tray text-ink-soft';
 }
 
+let cachedRuns: SyncRun[] | null = null;
+
 export default function HistoryPage() {
-  const [runs, setRuns] = useState<SyncRun[]>([]);
+  const [runs, setRuns] = useState<SyncRun[]>(() => cachedRuns ?? []);
+  const [loading, setLoading] = useState(() => cachedRuns === null);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -29,9 +32,12 @@ export default function HistoryPage() {
     const load = async () => {
       try {
         const list = await api.listSyncRuns();
+        cachedRuns = list;
         if (active) setRuns(list);
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : 'Failed to load history');
+      } finally {
+        if (active) setLoading(false);
       }
     };
     void load();
@@ -52,7 +58,13 @@ export default function HistoryPage() {
         </div>
       )}
 
-      {runs.length === 0 ? (
+      {loading ? (
+        <div className="space-y-3" aria-label="Loading history">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="skeleton h-14 w-full rounded-xl" />
+          ))}
+        </div>
+      ) : runs.length === 0 ? (
         <div className="py-10 text-center text-sm text-ink-muted tabular-mono">No runs yet</div>
       ) : (
         <>

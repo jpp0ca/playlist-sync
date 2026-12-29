@@ -551,6 +551,22 @@ html[data-theme='dark'] {
   to { stroke-dashoffset: 0; }
 }
 
+@keyframes skeleton-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--tray) 25%,
+    var(--line-subtle) 50%,
+    var(--tray) 75%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+
 .reel-spin {
   transform-box: fill-box;
   transform-origin: center;
@@ -599,7 +615,8 @@ html[data-theme='dark'] {
   .lamp-pulse,
   .deck-enter,
   .drawer-in,
-  .check-draw {
+  .check-draw,
+  .skeleton {
     animation: none !important;
   }
   * {

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api/client';
-import { DeckIcon, LedProgressBar, StatusLamp } from '../components/DeckUI';
+import { DeckIcon, hasPendingOps, LedProgressBar, StatusLamp } from '../components/DeckUI';
 import type {
   ItemResolutionInput,
   PlaylistLink,
@@ -60,6 +60,8 @@ export default function SyncPreviewPage() {
           const l = await api.getLink(linkId);
           setLink(l);
           const queued = await api.previewSync(linkId);
+          // Mark the new run key before navigate() so the URL replace does not re-trigger loading.
+          startedKeyRef.current = `run:${queued.id}`;
           setRun(queued);
           navigate(`/sync-runs/${queued.id}`, { replace: true });
         }
@@ -93,20 +95,22 @@ export default function SyncPreviewPage() {
 
   useEffect(() => {
     if (
+      loading ||
       !sawActiveScanRef.current ||
       !run ||
       !link ||
       run.status !== 'preview' ||
-      (run.items?.length ?? 0) > 0
+      !Array.isArray(run.items) ||
+      hasPendingOps(run)
     ) {
       return;
     }
     sawActiveScanRef.current = false;
     navigate('/', {
       replace: true,
-      state: { syncedLinkId: link.id, syncedLinkName: link.name },
+      state: { syncedLinkName: link.name },
     });
-  }, [run, link, navigate]);
+  }, [loading, run, link, navigate]);
 
   const setChoice = (item: SyncRunItem, resolution: string, selectedTargetId?: string) => {
     setResolutions((prev) => ({
@@ -192,7 +196,14 @@ export default function SyncPreviewPage() {
       ? Math.floor((pct / 100) * autoOps.length)
       : 0;
 
-  const isCleanEmpty = !previewing && !applying && !applied && !failed && !error && items.length === 0;
+  const isCleanEmpty =
+    !previewing &&
+    !applying &&
+    !applied &&
+    !failed &&
+    !error &&
+    Boolean(run) &&
+    !hasPendingOps(run!);
 
   if (isCleanEmpty) {
     return (
@@ -512,7 +523,7 @@ export default function SyncPreviewPage() {
                   <div className="tabular-mono text-[10.5px] text-ink-muted shrink-0 flex items-center gap-2">
                     {isDone ? (
                       <span className="text-spotify-ink">
-                        <DeckIcon name="check" className="h-4 w-4" />
+                        <DeckIcon name="check" className="h-4 w-4" draw />
                       </span>
                     ) : (
                       <span>
